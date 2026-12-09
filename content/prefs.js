@@ -231,6 +231,7 @@ const ZV_DEFAULT_BINDINGS = {
   "main: ww":   "mainFocusItems",
   // Main window — bare keys
   "main:/":      "mainSearch",
+  "main:f":      "mainLibraryHints",
   "main::":      "openCommandPalette",
   "main:j":      "mainNavDown",
   "main:k":      "mainNavUp",

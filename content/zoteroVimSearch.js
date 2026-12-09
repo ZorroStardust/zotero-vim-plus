@@ -1,7 +1,7 @@
 /* global Zotero, ZoteroVim */
 /* eslint-disable no-unused-vars */
 
-/** Native library search controls. No reader or note search state is shared here. */
+/** Keyboard search and hint navigation in the native library panes. */
 Object.assign(ZoteroVim, {
   // ── Native controls and focus ─────────────────────────────────────────────
 
@@ -235,6 +235,147 @@ Object.assign(ZoteroVim, {
           return run();
         }
       }).catch(error => Zotero.debug('[ZoteroVim] filtered navigation error: ' + error));
+    return true;
+  },
+
+  // ── Library row hints ─────────────────────────────────────────────────────
+
+  /** Label the selectable rows actually visible in Zotero's virtualized tree. */
+  _showMainLibraryHints(win, state) {
+    this._clearMainLibraryHints(state);
+    const panel = this._mainDetectFocusedPanel(win, state, { strict: true });
+    if (!panel) return;
+    const doc = win.document;
+    const collections = panel === 'collections';
+    const viewName = collections ? 'collectionsView' : 'itemsView';
+    const view = win.ZoteroPane?.[viewName];
+    const defaultID = collections ? 'collection-tree' : 'item-tree-main-default';
+    const hostID = collections ? 'zotero-collections-tree' : 'zotero-items-tree';
+    const tree = doc.getElementById(view?.id || defaultID)
+      || doc.querySelector('#' + hostID + ' .virtualized-table')
+      || doc.getElementById(defaultID) || view?.domEl;
+    const session = { tree, view, viewName, tabID: win.Zotero_Tabs?.selectedID, prefix: '' };
+    if (!view?.selection || !this._mainLibraryHintsCurrent(win, session)) return;
+
+    const viewport = tree.querySelector('.virtualized-table-body') || tree;
+    const bounds = viewport.getBoundingClientRect();
+    const rowPrefix = (tree.id || view.id || defaultID) + '-row-';
+    const targets = [];
+    for (const node of viewport.querySelectorAll('.row[id]')) {
+      if (!node.id.startsWith(rowPrefix)
+          || (collections && node.classList.contains('context-row'))) continue;
+      const index = Number(node.id.slice(rowPrefix.length));
+      const id = Number.isInteger(index) ? this._mainLibraryHintRowID(view, index) : null;
+      if (id === null) continue;
+      const rect = node.getBoundingClientRect();
+      const top = Math.max(rect.top, bounds.top);
+      const bottom = Math.min(rect.bottom, bounds.bottom);
+      if (rect.width > 0 && bottom > top) {
+        targets.push({ index, id, center: (top + bottom) / 2 });
+      }
+    }
+    if (!targets.length) {
+      this._mainShowStatus(win, this._isZhLocale() ? '没有可定位的行' : 'No visible rows to jump to', 1200);
+      return;
+    }
+
+    const h = tag => doc.createElementNS('http://www.w3.org/1999/xhtml', tag);
+    targets.sort((a, b) => a.index - b.index);
+    const layer = h('div');
+    layer.setAttribute('aria-hidden', 'true');
+    layer.style.cssText = 'position:fixed;pointer-events:none;z-index:99999;overflow:hidden;';
+    layer.style.left = bounds.left + 'px';
+    layer.style.top = bounds.top + 'px';
+    layer.style.width = (viewport.clientWidth || bounds.width) + 'px';
+    layer.style.height = bounds.height + 'px';
+    const labels = this._hintLabelList(Math.min(targets.length, this._hintAlphabet().length ** 2));
+    session.targets = labels.map((label, i) => {
+      const target = targets[i];
+      const badge = h('span');
+      badge.textContent = label;
+      badge.style.cssText = 'position:absolute;transform:translateY(-50%);'
+        + 'padding:0 3px;border-radius:3px;font:bold 11px/1.3 monospace;'
+        + 'background:var(--zv-theme-hint, #f9e2af);color:var(--zv-theme-on-hint, #1e1e2e);'
+        + 'border:1px solid var(--zv-theme-hint-border, #66542c);';
+      badge.style.left = '4px';
+      badge.style.top = (target.center - bounds.top) + 'px';
+      layer.appendChild(badge);
+      return { ...target, label, badge };
+    });
+    (doc.body || doc.documentElement).appendChild(layer);
+    state._mainLibraryHints = session;
+
+    const cancel = () => {
+      if (state._mainLibraryHints === session) this._clearMainLibraryHints(state);
+    };
+    const focus = () => { if (!this._mainLibraryHintsCurrent(win, session)) cancel(); };
+    const listeners = [[doc, 'focusin', focus], [doc, 'pointerdown', cancel],
+      [viewport, 'scroll', cancel], [win, 'blur', cancel], [win, 'resize', cancel]];
+    for (const [target, type, listener] of listeners) target.addEventListener(type, listener, true);
+    // Zotero may reuse a mounted row after sorting, switching collections or filtering.
+    const observer = win.MutationObserver ? new win.MutationObserver(cancel) : null;
+    observer?.observe(viewport, { subtree: true, childList: true, attributes: true,
+      attributeFilter: ['id', 'style', 'class'] });
+    session.cleanup = () => {
+      observer?.disconnect();
+      for (const [target, type, listener] of listeners) target.removeEventListener(type, listener, true);
+      layer.remove();
+    };
+  },
+
+  _mainLibraryHintRowID(view, index) {
+    const row = view.getRow?.(index);
+    if (!row || row.isObjectRow === false || row.type === 'header' || row.type === 'separator'
+        || view.isSelectable?.(index) === false) return null;
+    return row.id ?? row.ref?.id ?? null;
+  },
+
+  _mainLibraryHintsCurrent(win, { tree, view, viewName, tabID }) {
+    return !win.closed && tree?.isConnected && tree.contains(win.document.activeElement)
+      && win.ZoteroPane?.[viewName] === view && win.Zotero_Tabs?.selectedID === tabID;
+  },
+
+  _clearMainLibraryHints(state) {
+    const session = state._mainLibraryHints;
+    state._mainLibraryHints = null;
+    session?.cleanup?.();
+  },
+
+  _onMainLibraryHintKeyDown(event, win, state) {
+    const session = state._mainLibraryHints;
+    const key = this._keyString(event);
+    if (!this._mainLibraryHintsCurrent(win, session)
+        || event.isComposing || event.keyCode === 229) {
+      this._clearMainLibraryHints(state);
+      return false;
+    }
+    if (!key) return false;
+    if (key !== 'escape' && key !== 'backspace' && !/^[a-z]$/i.test(key)) {
+      this._clearMainLibraryHints(state);
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return true;
+    if (key === 'escape') {
+      this._clearMainLibraryHints(state);
+      return true;
+    }
+    session.prefix = key === 'backspace' ? session.prefix.slice(0, -1)
+      : session.prefix + key.toUpperCase();
+    const { view, prefix, targets } = session;
+    const match = targets.find(target => target.label === prefix);
+    if (match) {
+      this._clearMainLibraryHints(state);
+      if (this._mainLibraryHintRowID(view, match.index) === match.id) {
+        view.selection.select(match.index);
+        view.ensureRowIsVisible?.(match.index);
+      }
+    } else if (targets.some(target => target.label.startsWith(prefix))) {
+      for (const target of targets) target.badge.hidden = !target.label.startsWith(prefix);
+    } else {
+      this._clearMainLibraryHints(state);
+    }
     return true;
   },
 

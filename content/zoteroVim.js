@@ -257,6 +257,7 @@ var ZoteroVim = {
     'main:t9':    'mainColoredTag9',
     // Main window — panel-scoped navigation
     'main:/':     'mainSearch',
+    'main:f':     'mainLibraryHints',
     'main::':     'openCommandPalette',
     'main:h':     'mainTreeCollapse',
     'main:l':     'mainTreeExpand',
@@ -1370,6 +1371,7 @@ var ZoteroVim = {
     mainClosePDF: ['Close PDF tab', '关闭 PDF 标签页'],
     mainFocusSearch: ['Focus search', '聚焦搜索栏'],
     mainSearch: ['Search focused pane', '搜索当前栏'],
+    mainLibraryHints: ['Jump to a visible library row', '快速定位文献库可见行'],
     openSettings: ['Open settings', '打开设置'],
     showShortcutHelp: ['All plugin shortcuts', '快捷键总览'],
     mainFocusTree: ['Focus collections', '聚焦分类树'],

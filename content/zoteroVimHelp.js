@@ -368,7 +368,7 @@ Object.assign(ZoteroVim, {
     if (scope === 'main') {
       actions.push('mainFocusSearch', 'mainFocusTree', 'mainFocusItems', 'mainNotesLayout',
         'mainNavFirst', 'mainNavLast');
-      if (ui.libraryPanel) actions.push('mainSearch');
+      if (ui.libraryPanel) actions.push('mainSearch', 'mainLibraryHints');
       actions.push(...(this._libraryActions || []));
     }
     if (win.Zotero_Tabs && (scope !== 'normal' || ui.mainState)) {

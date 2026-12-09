@@ -22,7 +22,7 @@ function fixture() {
     setTimeout(fn) { timers.set(++serial, fn); return serial; },
     clearTimeout(id) { timers.delete(id); },
   });
-  for (const name of ['keymapLabels.js', 'zoteroVim.js', 'zoteroVimMain.js',
+  for (const name of ['keymapLabels.js', 'zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimMain.js',
     'zoteroVimSearch.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../content', name), 'utf8'), context);
   }
@@ -51,6 +51,7 @@ function fixture() {
       removeChild(child) {
         this.children.splice(this.children.indexOf(child), 1); child.parentNode = null;
       },
+      remove() { this.parentNode?.removeChild(this); this.isConnected = false; },
       contains(other) {
         for (; other; other = other.parentNode) if (other === this) return true;
         return false;
@@ -128,8 +129,10 @@ function fixture() {
       this.selectedID = id; this.selection.select(Number(id.slice(1))); return true;
     }, ensureRowIsVisible() {},
   };
-  const iv = { tree: itemTree, selection: selection(), rowCount: 7, ensureRowIsVisible() {} };
+  const iv = { tree: itemTree, selection: selection(), rowCount: 7,
+    getRow: index => ({ id: index + 100, isObjectRow: true }), ensureRowIsVisible() {} };
   const win = { document: doc, closed: false, Zotero_Tabs: { selectedID: 'library' },
+    addEventListener() {}, removeEventListener() {},
     ZoteroPane: { collectionsView: cv, itemsView: iv,
       async search(advanced) {
         searches.push({ query: itemSearch.value,
@@ -157,9 +160,25 @@ function fixture() {
       if (!event.defaultPrevented) doc.activeElement.inputField.value += char;
     }
   };
+  function mountLibraryRows(view, count, top, bottom) {
+    const viewport = element('div');
+    view.tree.appendChild(viewport);
+    view.tree.querySelector = selector =>
+      selector === '.virtualized-table-body' ? viewport : null;
+    const bounds = (top, bottom) => ({ left: 10, top, bottom, width: 200, height: bottom - top });
+    viewport.getBoundingClientRect = () => bounds(top, bottom);
+    for (let i = 0; i < count; i++) {
+      const row = element('div', view.tree.id + '-row-' + i);
+      row.getBoundingClientRect = () => bounds(i * 20, (i + 1) * 20);
+      viewport.appendChild(row);
+    }
+    viewport.querySelectorAll = () => viewport.children;
+    view.rowCount = count;
+    return viewport;
+  }
   return { z, context, win, state, doc, ids, preferences, statuses, searches, filters, cv, iv,
     host, itemSearch, collectionSearch, collectionTree, itemTree, key, type, timers, element,
-    listeners };
+    listeners, mountLibraryRows };
 }
 
 async function settle() { for (let i = 0; i < 15; i++) await Promise.resolve(); }
@@ -189,6 +208,122 @@ async function test(name, run) {
     f.doc.body.focus();
     assert.equal(f.z._mainDetectFocusedPanel(f.win, f.state, { strict: true }), null);
     f.key('/'); assert.equal(f.doc.activeElement, f.doc.body);
+  });
+  await test('collection f labels visible selectable rows and jumps in the native tree', f => {
+    const viewport = f.mountLibraryRows(f.cv, 7, 20, 100);
+    viewport.children[2].classList.add('context-row');
+    f.cv.isSelectable = index => index !== 3;
+    const shown = [];
+    f.cv.ensureRowIsVisible = index => shown.push(index);
+    f.collectionTree.focus();
+    assert.equal(f.key('f').defaultPrevented, true);
+    const { targets } = f.state._mainLibraryHints;
+    assert.deepEqual(Array.from(targets, target => [target.id, target.label]), [
+      ['C1', 'A'], ['C4', 'S'],
+    ]);
+    assert.ok(targets.every(({ badge }) => badge.style.left === '4px'));
+    const layer = targets[0].badge.parentNode;
+    assert.equal(f.key('S').defaultPrevented, true);
+    assert.deepEqual(shown, [4]);
+    assert.equal(f.cv.selection.focused, 4);
+    assert.equal(f.doc.activeElement, f.collectionTree);
+    assert.equal(layer.isConnected, false);
+    assert.equal(f.state._mainLibraryHints, null);
+  });
+  await test('collection hints support two-letter labels and ignore held activation keys', f => {
+    f.mountLibraryRows(f.cv, 30, 0, 600);
+    f.collectionTree.focus();
+    f.key('f');
+    const { targets } = f.state._mainLibraryHints;
+    assert.equal(new Set(Array.from(targets, target => target.label)).size, 30);
+    assert.ok(targets.every(target => /^[A-Z]{2}$/.test(target.label)));
+    f.key('f', { repeat: true });
+    const { label, index } = targets[27];
+    f.key(label[0]);
+    assert.equal(f.cv.selection.focused, 0);
+    assert.ok(targets[0].badge.hidden);
+    f.key('Backspace');
+    assert.equal(targets[0].badge.hidden, false);
+    f.key(label[0]); f.key(label[1]);
+    assert.equal(f.cv.selection.focused, index);
+  });
+  await test('collection hints close on Escape, scrolling, focus change and stale row identity', f => {
+    const viewport = f.mountLibraryRows(f.cv, 6, 0, 120);
+    f.collectionTree.focus();
+    f.key('f'); f.key('Escape');
+    assert.equal(f.state._mainLibraryHints, null);
+    f.key('f'); viewport.emit('scroll');
+    assert.equal(f.state._mainLibraryHints, null);
+    f.key('f'); f.itemTree.focus();
+    assert.equal(f.state._mainLibraryHints, null);
+    f.collectionTree.focus(); f.key('f');
+    const getRow = f.cv.getRow;
+    f.cv.getRow = i => i === 1 ? { id: 'C39' } : getRow(i);
+    f.key('s');
+    assert.equal(f.cv.selection.focused, 0);
+    assert.equal(f.state._mainLibraryHints, null);
+    f.key('f');
+    f.win.Zotero_Tabs.selectedID = 'pdf';
+    f.key('a');
+    assert.equal(f.state._mainLibraryHints, null);
+  });
+  await test('item-list f places leading hints and selects the item without opening it', f => {
+    f.iv.id = f.itemTree.id = 'item-tree-main-custom';
+    f.ids.set(f.iv.id, f.itemTree);
+    // The view ID also identifies the focused table when the DOM wrapper is different.
+    const nativeTree = f.itemTree;
+    f.mountLibraryRows(f.iv, 6, 20, 100);
+    f.iv.tree = {};
+    const getRow = f.iv.getRow;
+    f.iv.getRow = index => index === 2 ? { id: 'library-header', isObjectRow: false } : getRow(index);
+    const shown = [], opened = [];
+    f.iv.ensureRowIsVisible = index => shown.push(index);
+    f.z._mainOpenPDF = () => opened.push(f.iv.selection.focused);
+    nativeTree.focus();
+    assert.equal(f.key('f').defaultPrevented, true);
+    const { targets } = f.state._mainLibraryHints;
+    assert.deepEqual(Array.from(targets, ({ id, label }) => [id, label]), [
+      [101, 'A'], [103, 'S'], [104, 'D'],
+    ]);
+    assert.ok(targets.every(({ badge }) => badge.style.left === '4px'));
+    f.key('s');
+    assert.deepEqual(shown, [3]);
+    assert.deepEqual(opened, []);
+    assert.equal(f.iv.selection.focused, 3);
+    assert.equal(f.cv.selection.focused, 0);
+    assert.equal(f.doc.activeElement, nativeTree);
+    f.key('Enter');
+    assert.deepEqual(opened, [3]);
+  });
+  await test('item hints cannot select a different item after native rows are reused', f => {
+    f.mountLibraryRows(f.iv, 6, 0, 120);
+    f.itemTree.focus();
+    f.key('f');
+    const getRow = f.iv.getRow;
+    f.iv.getRow = index => index === 1 ? { id: 999 } : getRow(index);
+    f.key('s');
+    assert.equal(f.iv.selection.focused, 0);
+    assert.equal(f.state._mainLibraryHints, null);
+    f.key('f');
+    f.win.ZoteroPane.itemsView = { ...f.iv };
+    f.key('a');
+    assert.equal(f.state._mainLibraryHints, null);
+    assert.equal(f.iv.selection.focused, 0);
+  });
+  await test('bare f stays native outside the library lists and Space f f remains a chord', f => {
+    f.mountLibraryRows(f.cv, 6, 0, 120);
+    f.doc.body.focus();
+    assert.equal(f.key('f').defaultPrevented, undefined);
+    f.collectionSearch.inputField.focus();
+    f.type('f');
+    assert.equal(f.collectionSearch.value, 'f');
+    f.collectionTree.focus();
+    assert.equal(f.key('f', { isComposing: true }).defaultPrevented, undefined);
+    const scopes = [];
+    f.z._openFuzzyPicker = (_win, _state, scope) => scopes.push(scope);
+    f.key(' '); f.key('f'); f.key('f');
+    assert.deepEqual(scopes, ['all']);
+    assert.ok(!f.state._mainLibraryHints);
   });
   await test('native item input works when opened with the mouse, including mode cycling', f => {
     f.itemSearch.inputField.focus(); f.type('robot');

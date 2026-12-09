@@ -94,6 +94,10 @@ Object.assign(ZoteroVim, {
     const readerScanHandler = () => {
       this._syncShortcutHelp?.(mainWinState);
       this._syncSpacekeysContext(mainWinState);
+      const hints = mainWinState._mainLibraryHints;
+      if (hints && !this._mainLibraryHintsCurrent(win, hints)) {
+        this._clearMainLibraryHints(mainWinState);
+      }
       this._syncWorksetMarkers?.(win, mainWinState);
       this._rescanSelectedReader(win);
       this._syncMainContextNoteListener(win, mainWinState);
@@ -124,6 +128,7 @@ Object.assign(ZoteroVim, {
 
     mainWinState.cleanup = () => {
       this._cancelLibrarySearch?.(mainWinState);
+      this._clearMainLibraryHints?.(mainWinState);
       mainWinState._libraryWorkset?.clear();
       this._clearWorksetMarkers?.(mainWinState);
       this._closeShortcutHelp?.(mainWinState, false);
@@ -162,6 +167,7 @@ Object.assign(ZoteroVim, {
     }
 
     if (this._onLibrarySearchKeyDown?.(e, win, winState)) return;
+    if (winState._mainLibraryHints && this._onMainLibraryHintKeyDown(e, win, winState)) return;
 
     // In standalone note tabs, route keys to note-vim first.
     // This prevents main item-list handlers from stealing hjkl/backspace.
@@ -276,6 +282,12 @@ Object.assign(ZoteroVim, {
         return;
       }
     } catch (_) {}
+
+    if (!winState.keyBuffer && directAction === 'mainLibraryHints') {
+      if (e.isComposing || e.keyCode === 229
+          || !this._mainDetectFocusedPanel(win, winState, { strict: true })) return;
+      if (e.repeat) { e.preventDefault(); e.stopPropagation(); return; }
+    }
 
     // Count prefix digits — only when no chord prefix is pending, so that
     // bindings like `main:t1` can extend `t` with a digit (issue #3).
@@ -472,6 +484,7 @@ Object.assign(ZoteroVim, {
       case 'mainNextTab':          this._mainCycleTab(win, +1);                        break;
       case 'mainFocusSearch':      this._mainFocusSearch(win);                         break;
       case 'mainSearch':           this._mainOpenSearch(win, winState, libraryPanel);  break;
+      case 'mainLibraryHints':  this._showMainLibraryHints(win, winState);       break;
       case 'mainNavDown':          this._mainNavigate(win, winState, +1, count);       break;
       case 'mainNavUp':            this._mainNavigate(win, winState, -1, count);       break;
       case 'mainTreeToggle':       this._mainTreeToggle(win, winState);                break;
@@ -589,7 +602,7 @@ Object.assign(ZoteroVim, {
     const collectionTargets = [
       cv?.tree,
       cv?.domEl,
-      win?.document?.getElementById('collection-tree'),
+      win?.document?.getElementById(cv?.id || 'collection-tree'),
       win?.document?.getElementById('zotero-collections-tree'),
       win?.document?.querySelector('#zotero-collections-tree .virtualized-table'),
     ].filter(Boolean);
@@ -597,7 +610,7 @@ Object.assign(ZoteroVim, {
     const itemTargets = [
       iv?.tree,
       iv?.domEl,
-      win?.document?.getElementById('item-tree-main-default'),
+      win?.document?.getElementById(iv?.id || 'item-tree-main-default'),
       win?.document?.getElementById('zotero-items-tree'),
       win?.document?.querySelector('#zotero-items-tree .virtualized-table'),
     ].filter(Boolean);

@@ -16,6 +16,7 @@ which pane the keys control.
 | `Space w h` / `Space w w` / `Space w l` | Focus the collection tree / item list / item details |
 | `j` / `k`, `gg` / `G` | Move down / up, or go to the first / last row |
 | `h` / `l` in the collection tree | Collapse or go to the parent / expand or move to the item list |
+| `f` in the collection tree or item list | Show a letter hint at the start of each visible row. Type the hint to select its row or press `Esc` to cancel. |
 | `Enter` | Move from the collection tree to the item list, or open the selected item |
 | `Space o` | Open the selected item's PDF |
 

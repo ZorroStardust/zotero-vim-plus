@@ -38,8 +38,13 @@ clear the query and return.
    in Zotero and `Ctrl+o` opens it. Use `Ctrl+y` to copy the formatted citation or
    `Ctrl+Shift+y` to copy its citation key.
 
-Use `Space b j` to switch among open tabs. Type a displayed hint or move to a
-tab with the arrow keys and press `Enter`.
+Use `Space b j` to switch among open tabs. Type the displayed hint to switch
+directly. The picker uses two-letter hints when there are more than 25 results.
+Press `/` to filter by title, then `Esc` to show hints for the filtered list.
+
+Use `Ctrl+j` / `Ctrl+k` or the arrow keys to move one row, and `Ctrl+d` /
+`Ctrl+u` to move half a page. While hints are shown, `gg` selects the first
+row and `G` selects the last. Press `Enter` to switch to the selected tab.
 
 ## Apply colored tags
 

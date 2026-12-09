@@ -28,7 +28,7 @@ const context = vm.createContext({
   },
 });
 const root = path.join(__dirname, '..');
-for (const file of ['zoteroVim.js', 'zoteroVimMain.js', 'zoteroVimLibrary.js']) {
+for (const file of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimMain.js', 'zoteroVimLibrary.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'content', file), 'utf8'), context);
 }
 const plugin = context.ZoteroVim;
@@ -131,13 +131,14 @@ async function fixture(scope = 'all', count = 4, citekey = true, overrides = {})
   };
   const selected = [];
   const opened = [];
-  const win = { document: doc, ZoteroPane: {
+  const win = { document: doc, Zotero_Tabs: {
+    _tabs: items.map(item => ({ id: item.id, title: item.title, type: 'reader' })),
+  }, ZoteroPane: {
     selectItem: id => selected.push(id),
     viewAttachment: (id, _event, _noLocate, data) => opened.push({ id, data }),
     collectionsView: { getSelectedCollection: () => ({ libraryID: 2,
       getChildItems: () => overrides.collection || items }) },
   } };
-  plugin._buildTabPickerItems = () => items;
   plugin._mainSelectTab = (_win, id) => selected.push(id);
   plugin._mainOpenPDF = (_win, _state, item) => opened.push(item);
   const state = {};
@@ -151,8 +152,8 @@ function key(f, value, extra = {}) {
     metaKey: false, altKey: false,
     preventDefault() { this.prevented = true; }, stopPropagation() {}, ...extra };
   plugin._onPickerKeyDown(event, f.win, f.state);
-  if (!event.prevented && !event.ctrlKey && !event.metaKey && !event.altKey
-      && value.length === 1) {
+  if (!event.prevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
+      && !f.input.readOnly && value.length === 1) {
     f.input.value += value;
     f.input.emit('input');
   }
@@ -275,22 +276,116 @@ async function main() {
     key(f, 'Escape');
   });
 
-  await check('tab hints/search, Enter and Ctrl+o keep their existing actions', async () => {
-    const tabs = await fixture('tabs', 30);
+  await check('tab hints use one or two letters and never treat digits as shortcuts', async () => {
+    const small = await fixture('tabs', 25);
+    assert.equal(small.state._pickerResults.children[0].children[0].children[0].textContent, '[a]');
+    key(small, 'A');
+    assert.deepEqual(small.selected, [1]);
+
+    const tabs = await fixture('tabs', 36);
+    const rows = tabs.state._pickerResults.children;
+    const labels = rows.map(row => row.children[0].children[0].textContent.slice(1, -1));
+    assert.equal(new Set(labels).size, 36);
+    assert.ok(labels.every(label => /^[a-fh-z]{2}$/.test(label)));
+    for (const value of '0123456789') key(tabs, value);
     key(tabs, 'y', { ctrlKey: true });
     key(tabs, 'Y', { ctrlKey: true, shiftKey: true });
     assert.equal(copies.length, 0);
-    assert.equal(tabs.state.pickerOpen, true);
-    const hintIndex = plugin._pickerIndexFromHint('y', 30);
-    assert.ok(hintIndex >= 0);
-    key(tabs, 'y');
-    assert.deepEqual(tabs.selected, [hintIndex + 1]);
-    const search = await fixture('tabs');
-    search.input.value = 'study';
-    search.input.emit('input');
-    assert.equal(key(search, 'y').prevented, undefined);
-    assert.equal(search.input.value, 'studyy');
-    key(search, 'Escape');
+    assert.equal(tabs.input.value, '');
+    const [first, second] = labels[27];
+    key(tabs, first);
+    key(tabs, first, { repeat: true });
+    assert.deepEqual(tabs.selected, []);
+    assert.equal(rows[0].children[0].children[0].style.opacity, '0.35');
+    key(tabs, 'Backspace');
+    assert.equal(rows[0].children[0].children[0].style.opacity, '');
+    key(tabs, first);
+    key(tabs, second);
+    assert.deepEqual(tabs.selected, [28]);
+  });
+
+  await check('slash searches from the first character and Escape shows filtered hints', async () => {
+    const tabs = await fixture('tabs', 0, false, { items: [
+      makeItem(1, 'Yearly study'), makeItem(2, '2026 Gg/G 双栏'), makeItem(3, 'Torsvik'),
+    ] });
+    key(tabs, '/');
+    assert.equal(tabs.input.readOnly, false);
+    assert.equal(tabs.win.document.activeElement, tabs.input);
+    assert.equal(tabs.input.value, '');
+    for (const value of '2026 Gg/G ') assert.equal(key(tabs, value).prevented, undefined);
+    key(tabs, 'Enter', { isComposing: true });
+    assert.deepEqual(tabs.selected, []);
+    tabs.input.value += '双栏';
+    tabs.input.emit('input');
+    assert.deepEqual(Array.from(tabs.state._pickerFiltered, item => item.id), [2]);
+    assert.equal(tabs.state._tabPicker.hints[0].badge.hidden, true);
+    key(tabs, 'Escape');
+    assert.equal(tabs.input.readOnly, true);
+    assert.equal(tabs.input.value, '2026 Gg/G 双栏');
+    assert.equal(tabs.state._tabPicker.hints[0].badge.hidden, false);
+    key(tabs, 'Escape', { repeat: true });
+    key(tabs, 'a');
+    assert.deepEqual(tabs.selected, [2]);
+  });
+
+  await check('tab search prioritizes title phrases and word prefixes while keeping fuzzy matches', async () => {
+    const tabs = await fixture('tabs', 0, false, { items: [
+      makeItem(1, 'R e i n f o r c e m e n t and l e a r n i n g'),
+      makeItem(2, 'A Study of Reinforcement and Learning for Robots'),
+      makeItem(3, 'An Introduction to Reinforcement Learning'),
+      makeItem(4, 'Reinforcement Learning for Real-Time Vision-Language-Action Policies'),
+      makeItem(5, 'Reinforcement Learning'),
+      makeItem(6, 'The Reader Handbook'),
+    ] });
+    const search = value => {
+      tabs.input.value = value;
+      tabs.input.emit('input');
+      return Array.from(tabs.state._pickerFiltered, item => item.id);
+    };
+    key(tabs, '/');
+    assert.deepEqual(search('reinforcemen'), [4, 5, 2, 3, 1]);
+    assert.deepEqual(search('  Reinforcement   Learning  '), [5, 4, 3, 2, 1]);
+    const fuzzy = search('rfrcmnt lrng');
+    assert.ok(fuzzy.includes(4));
+    assert.ok(!fuzzy.includes(6));
+    assert.deepEqual(search('reader'), [6, 1, 2, 3, 4, 5]);
+    assert.deepEqual(search(''), [1, 2, 3, 4, 5, 6]);
+    key(tabs, 'Escape');
+    key(tabs, 'Escape');
+  });
+
+  await check('tab navigation moves by half the viewport and reaches tabs beyond 100', async () => {
+    const tabs = await fixture('tabs', 128);
+    const list = tabs.state._pickerResults;
+    list.clientHeight = 200;
+    list.scrollTop = 0;
+    list.children.forEach((row, i) => {
+      row.offsetHeight = 20;
+      row.offsetTop = i * 20;
+    });
+    const labels = tabs.state._tabPicker.hints.map(hint => hint.label);
+    assert.equal(list.children.length, 128);
+    key(tabs, 'd', { ctrlKey: true });
+    assert.equal(tabs.state._pickerSelected, 5);
+    assert.equal(list.scrollTop, 100);
+    key(tabs, 'j', { ctrlKey: true });
+    assert.equal(tabs.state._pickerSelected, 6);
+    key(tabs, 'u', { ctrlKey: true });
+    assert.equal(tabs.state._pickerSelected, 1);
+    assert.equal(list.scrollTop, 0);
+    key(tabs, 'G');
+    assert.equal(tabs.state._pickerSelected, 127);
+    key(tabs, 'g');
+    assert.equal(tabs.state._pickerSelected, 127);
+    key(tabs, 'g');
+    assert.equal(tabs.state._pickerSelected, 0);
+    assert.deepEqual(tabs.state._tabPicker.hints.map(hint => hint.label), labels);
+    key(tabs, 'G');
+    key(tabs, 'Enter');
+    assert.deepEqual(tabs.selected, [128]);
+  });
+
+  await check('item picker Enter and Ctrl+o keep their existing actions', async () => {
     for (const action of ['Enter', 'o']) {
       const f = await fixture();
       key(f, action, { ctrlKey: action === 'o' });

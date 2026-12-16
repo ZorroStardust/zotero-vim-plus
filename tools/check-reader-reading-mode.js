@@ -15,7 +15,7 @@ const context = vm.createContext({
   setTimeout() { return 1; },
   clearTimeout() {},
 });
-for (const name of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimReflow.js', 'zoteroVimFlash.js', 'zoteroVimFocus.js']) {
+for (const name of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimReflow.js', 'zoteroVimFlash.js', 'zoteroVimLinks.js', 'zoteroVimFocus.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'content', name), 'utf8'), context);
 }
 const z = context.ZoteroVim;
@@ -136,6 +136,7 @@ function fixture({ readingMode = true } = {}) {
 z._showStatus = (state, message) => { state._lastStatus = message; };
 z._updateIndicator = () => {};
 z._nativeEditableFocused = () => false;
+z._isEditableElement = () => false;
 z.isSmoothScrollEnabled = () => false;
 z.getScrollStep = () => 40;
 z.getReaderProgressMode = () => 'off';
@@ -914,6 +915,42 @@ check('Reading Mode Flash finds visible text and selects it', () => {
   assert.equal(state.mode, 'visual');
   assert.equal(r.selection.toString(), 'alpha');
   assert.equal(state._readerFlash, null);
+});
+
+check('Reading Mode f distinguishes citations, URLs and annotations and confirms jumps', async () => {
+  const r = reflowFixture();
+  const f = fixture();
+  f.sdtView._iframeWindow = r.win;
+  f.state.activePdfWin = r.win;
+  const anchor = (href, top) => {
+    const el = r.doc.createElement('a');
+    el.setAttribute('href', href);
+    el.getClientRects = () => [{ left: 40, right: 70, top, bottom: top + 15, width: 30, height: 15 }];
+    return el;
+  };
+  const link = anchor('#sdt-4', 40);
+  const url = anchor('https://example.org', 70);
+  const note = anchor('', 100);
+  note.setAttribute('data-annotation-id', 'NOTE');
+  r.root.querySelectorAll = () => [link, url];
+  f.sdtView._annotationShadowRoot = { querySelectorAll: () => [note] };
+  r.p4.textContent = 'Smith 2024';
+  z._executeAction('followReaderLink', f.reader, f.state, r.win);
+  const ui = f.state._readerLinkHints;
+  assert.equal(ui.badges.length, 3);
+  const [citation, external, annotation] = ui.badges;
+  assert.equal(citation.el.style.background, '#64e6ad');
+  assert.notEqual(external.el.style.background, citation.el.style.background);
+  assert.equal(annotation.target.annotationKey, 'NOTE');
+  const press = key => z._onKeyDown({ key, preventDefault() {}, stopImmediatePropagation() {} },
+    f.reader, f.state, r.win);
+  press(citation.label);
+  assert.equal(ui.linkPreview.choices[0].text, 'Smith 2024');
+  assert.equal(r.scrollEl.scrollTop, 0);
+  press('Enter');
+  await Promise.resolve();
+  assert.ok(r.scrollEl.scrollTop > 0);
+  assert.equal(f.state._readerLinkHints, null);
 });
 
 check('Reading Mode detects figure and table captions in reflow text', () => {

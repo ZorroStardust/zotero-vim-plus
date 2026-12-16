@@ -5,11 +5,11 @@
 Object.assign(ZoteroVim, {
   _readerLinkHintsCurrent(state, ui) {
     try {
-      const ir = ui.reader._internalReader;
       return state._readerLinkHints === ui && state.mode === 'normal'
         && !ui.pdfWin.closed && !ui.win?.closed && ui.pdfWin.document === ui.doc
-        && ui.pdfWin.PDFViewerApplication?.pdfDocument === ui.pdfDoc
-        && [ir?._primaryView, ir?._secondaryView].includes(ui.view)
+        && (ui.root ? this._reflowRoot(ui.doc) === ui.root
+          : ui.pdfWin.PDFViewerApplication?.pdfDocument === ui.pdfDoc)
+        && this._readerSplitForWindow(ui.reader, ui.pdfWin)?.view === ui.view
         && ui.view._iframeWindow === ui.pdfWin && ui.tabID === ui.win?.Zotero_Tabs?.selectedID;
     } catch (_) { return false; }
   },
@@ -397,23 +397,26 @@ Object.assign(ZoteroVim, {
     if (state.mode !== 'normal') return;
     this._closeReaderLinkHints(state);
     const app = pdfWin?.PDFViewerApplication;
-    const ir = reader._internalReader;
-    const view = [ir?._primaryView, ir?._secondaryView]
-      .find(candidate => candidate && candidate._iframeWindow === pdfWin);
+    const view = this._readerSplitForWindow(reader, pdfWin)?.view;
+    const root = this._reflowRoot?.(pdfWin.document);
     const zh = this._isZhLocale();
-    if (!view || !app?.pdfDocument || !app.pdfViewer) {
+    if (!view || (!root && (!app?.pdfDocument || !app.pdfViewer))) {
       this._showStatus(state, zh ? '提示需要已加载的 PDF' : 'Hints need a loaded PDF');
       return;
     }
     const win = reader._window || reader._iframe?.ownerDocument?.defaultView;
-    const ui = { reader, view, win, pdfWin, doc: pdfWin.document, viewer: app.pdfViewer,
-      pdfDoc: app.pdfDocument, tabID: win?.Zotero_Tabs?.selectedID, badges: [], prefix: '', zh };
+    const ui = { reader, view, win, pdfWin, doc: pdfWin.document, root, viewer: app?.pdfViewer,
+      pdfDoc: app?.pdfDocument, tabID: win?.Zotero_Tabs?.selectedID, badges: [], prefix: '', zh };
     state._citationRows ||= new WeakMap();
     ui.citationRows = state._citationRows;
     state._readerLinkHints = ui;
     try {
       this._stopSmoothHoldScroll(state, pdfWin);
       const visible = this._flashViewport(pdfWin);
+      if (root) {
+        this._renderReaderLinkHints(state, ui, this._reflowLinkTargets(ui, visible));
+        return;
+      }
       const pages = [...new Set(this._readerVisibleLinkPages(ui, visible))].filter(index =>
         Number.isInteger(index) && index >= 0 && index < ui.pdfDoc.numPages);
       const targets = [], missing = [];
@@ -464,39 +467,93 @@ Object.assign(ZoteroVim, {
       }
       // An annotation can cover a link; retain both as independently selectable targets.
       positioned.push(...this._readerAnnotationHintTargets(ui, pages, viewport));
-      if (!positioned.length) {
-        this._closeReaderLinkHints(state);
-        this._showStatus(state, zh ? '当前窗格没有可见链接或标注' : 'No visible links or annotations');
-        return;
-      }
-      positioned.sort((a, b) => a.rects[0].top - b.rects[0].top || a.rects[0].left - b.rects[0].left);
-      const labels = this._flashLabels(positioned.length, new Set());
-      for (const [i, item] of positioned.entries()) {
-        const rect = item.rects[0];
-        const badge = this._createHintBadge(ui.doc, labels[i], null, 0, rect);
-        badge.target = item.target;
-        badge.el.setAttribute('data-zv-link-hint', '');
-        if (item.target.annotationKey) {
-          badge.el.setAttribute('data-zv-annotation-hint', '');
-          badge.el.style.background = 'var(--zv-theme-accent, #2563eb)';
-          badge.el.style.color = 'var(--zv-theme-surface, #fff)';
-          badge.el.style.borderColor = 'var(--zv-theme-border, #1d4ed8)';
-          badge.prefixEl.style.color = 'var(--zv-theme-control, #bfdbfe)';
-        } else if (this._readerLinkHasPreview(item.target)) {
-          badge.restEl.textContent += ' ›';
-        }
-        ui.badges.push(badge);
-      }
-      this._layoutHintBadges(ui.doc, ui.badges, false);
-      this._showStatus(state, zh ? '输入标签（蓝色：标注） · Esc 取消'
-        : 'Type a label (blue: annotation) · Esc cancels');
-      ui.statusTimer = state._statusTimer;
+      this._renderReaderLinkHints(state, ui, positioned);
     } catch (e) {
       if (state._readerLinkHints !== ui) return;
       this._closeReaderLinkHints(state);
       Zotero.debug('[ZoteroVim] open link hints: ' + e);
       this._showStatus(state, zh ? '无法读取链接或标注' : 'Could not read links or annotations');
     }
+  },
+
+  /** Collect visible native SDT anchors and the reader's rendered annotation overlays. */
+  _reflowLinkTargets(ui, visible) {
+    const positioned = [];
+    const rectsFor = el => Array.from(el.getClientRects()).filter(rect =>
+      this._flashRectVisible(rect, visible));
+    for (const el of ui.root.querySelectorAll('a[href]')) {
+      const rects = rectsFor(el);
+      if (!rects.length) continue;
+      const href = el.getAttribute('href');
+      const url = this._readerLinkURL(href);
+      const target = { el, href, url };
+      if (!url) {
+        if (!href.startsWith('#sdt-')) continue;
+        const ids = el.dataset.refs?.split(/\s+/).map(ref => 'sdt-' + ref) || [href.slice(1)];
+        const references = [];
+        for (const id of ids) {
+          const node = ui.doc.getElementById(id);
+          const entry = node?.closest('.sdt-reference') || node;
+          if (!entry) continue;
+          references.push({ href: '#' + id, text: entry.textContent.trim() || el.textContent });
+        }
+        if (!references.length) continue;
+        const node = ui.doc.getElementById(href.slice(1));
+        if (references.length > 1 || node?.closest('.sdt-reference')
+            || !node?.closest('figure,table,h1,h2,h3,h4,h5,h6')) {
+          target.references = references;
+        }
+      }
+      positioned.push({ target, rects });
+    }
+    const seen = new Set();
+    const annotations = ui.view._annotationShadowRoot?.querySelectorAll('[data-annotation-id]');
+    for (const el of annotations || []) {
+      const annotationKey = el.getAttribute('data-annotation-id');
+      if (!annotationKey || seen.has(annotationKey)) continue;
+      const rects = rectsFor(el);
+      if (!rects.length) continue;
+      seen.add(annotationKey);
+      positioned.push({ target: { el, annotationKey }, rects });
+    }
+    return positioned;
+  },
+
+  _renderReaderLinkHints(state, ui, positioned) {
+    const { zh } = ui;
+    if (!positioned.length) {
+      this._closeReaderLinkHints(state);
+      this._showStatus(state, zh ? '当前窗格没有可见链接或标注' : 'No visible links or annotations');
+      return;
+    }
+    positioned.sort((a, b) => a.rects[0].top - b.rects[0].top || a.rects[0].left - b.rects[0].left);
+    const labels = this._flashLabels(positioned.length, new Set());
+    for (const [i, item] of positioned.entries()) {
+      const rect = item.rects[0];
+      const badge = this._createHintBadge(ui.doc, labels[i], null, 0, rect);
+      badge.target = item.target;
+      badge.el.setAttribute('data-zv-link-hint', '');
+      if (item.target.annotationKey) {
+        badge.el.setAttribute('data-zv-annotation-hint', '');
+        badge.el.style.background = 'var(--zv-theme-accent, #2563eb)';
+        badge.el.style.color = 'var(--zv-theme-surface, #fff)';
+        badge.el.style.borderColor = 'var(--zv-theme-border, #1d4ed8)';
+        badge.prefixEl.style.color = 'var(--zv-theme-control, #bfdbfe)';
+      } else if (this._readerLinkHasPreview(item.target)) {
+        if (item.target.references || item.target.citationLabel) {
+          badge.el.style.background = '#64e6ad';
+          badge.el.style.color = '#092b20';
+          badge.el.style.borderColor = '#14734f';
+          badge.prefixEl.style.color = '#22614b';
+        }
+        badge.restEl.textContent += ' ›';
+      }
+      ui.badges.push(badge);
+    }
+    this._layoutHintBadges(ui.doc, ui.badges, false);
+    this._showStatus(state, zh ? '输入标签（绿色：引文 · 蓝色：标注） · Esc 取消'
+      : 'Type a label (green: citation · blue: annotation) · Esc cancels');
+    ui.statusTimer = state._statusTimer;
   },
 
   _readerLinkHintOwnsKey(state, key, pdfWin) {
@@ -519,6 +576,12 @@ Object.assign(ZoteroVim, {
 
   _readerLinkSourceVisible(ui, target) {
     const visible = this._flashViewport(ui.pdfWin);
+    if (ui.root) {
+      return target.el.isConnected && (target.annotationKey
+        ? target.el.getAttribute('data-annotation-id') === target.annotationKey
+        : target.el.getAttribute('href') === target.href)
+        && Array.from(target.el.getClientRects()).some(rect => this._flashRectVisible(rect, visible));
+    }
     const rects = target.source ? this._readerLinkRects(ui, target.source, visible)
       : this._readerTextLinkRects(ui, target, visible);
     return rects.length > 0;
@@ -660,7 +723,8 @@ Object.assign(ZoteroVim, {
       list.style.cssText = 'max-height:40vh;overflow:auto;color-scheme:dark;'
         + 'scrollbar-width:thin;scrollbar-color:var(--zv-theme-border, #585b70) transparent;';
       const entries = target.references?.map(ref => ({ text: ref.text,
-        target: { source: target.source, position: ref.position } }))
+        target: ui.root ? { ...target, destination: ref.href }
+          : { source: target.source, position: ref.position } }))
         || [{ text: target.text || target.url || target.citationLabel, target }];
       // Reserve Y as an initial key so yy cannot collide with an entry label.
       const labels = entries.length > 1 ? this._flashLabels(entries.length, new Set(['Y'])) : [''];
@@ -820,8 +884,13 @@ Object.assign(ZoteroVim, {
         const annotation = this._readerHintAnnotations(ui)
           .find(item => item.key === target.annotationKey);
         const visible = this._flashViewport(pdfWin);
-        const pages = new Set(this._readerVisibleLinkPages(ui, visible));
-        if (!this._readerAnnotationHintRects(ui, annotation, visible, pages).length) return;
+        if (!annotation) return;
+        if (ui.root) {
+          if (!this._readerLinkSourceVisible(ui, target)) return;
+        } else {
+          const pages = new Set(this._readerVisibleLinkPages(ui, visible));
+          if (!this._readerAnnotationHintRects(ui, annotation, visible, pages).length) return;
+        }
         this._clearReaderJumpCue(state, pdfWin);
         if (this._navigateToAnnotationKey(state, reader, annotation, pdfWin)) {
           state.lastAnnotationKey = annotation.key;
@@ -836,6 +905,14 @@ Object.assign(ZoteroVim, {
         return;
       }
       this._clearReaderJumpCue(state, pdfWin);
+      if (ui.root) {
+        const href = target.destination || target.href;
+        if (await this._reflowOutlineJump(reader, pdfWin, { href })) {
+          state.lastAnnotationKey = null;
+          this._recordReaderHistoryPoint(reader, state, pdfWin);
+        }
+        return;
+      }
       if (target.position) {
         const outer = reader._iframeWindow;
         await view.navigate(Components.utils.cloneInto({ position: target.position }, outer),

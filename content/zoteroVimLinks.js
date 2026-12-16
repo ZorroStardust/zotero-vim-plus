@@ -36,14 +36,20 @@ Object.assign(ZoteroVim, {
 
   /** Resolve the visible parts of a native link in this pane's current viewport. */
   _readerLinkRects(ui, source, visible) {
-    const page = ui.viewer.getPageView?.(source.pageIndex);
-    if (!page?.viewport || !page.div?.isConnected) return [];
-    const bounds = page.div.getBoundingClientRect();
-    const x = bounds.left + (page.div.clientLeft || 0);
-    const y = bounds.top + (page.div.clientTop || 0);
+    // Cache only within one collection pass. Preview confirmation rechecks live geometry.
+    let geometry = visible.linkPages?.get(source.pageIndex);
+    if (!geometry) {
+      const page = ui.viewer.getPageView?.(source.pageIndex);
+      if (!page?.viewport || !page.div?.isConnected) return [];
+      const bounds = page.div.getBoundingClientRect();
+      geometry = { viewport: page.viewport, x: bounds.left + (page.div.clientLeft || 0),
+        y: bounds.top + (page.div.clientTop || 0) };
+      visible.linkPages?.set(source.pageIndex, geometry);
+    }
+    const { viewport, x, y } = geometry;
     const result = [];
     for (const rect of source.rects) {
-      const [left, top, right, bottom] = this._readerJumpViewportRect(page.viewport, rect);
+      const [left, top, right, bottom] = this._readerJumpViewportRect(viewport, rect);
       const client = { left: x + left, top: y + top, right: x + right, bottom: y + bottom,
         width: right - left, height: bottom - top };
       if (this._flashRectVisible(client, visible)) result.push(client);
@@ -414,7 +420,7 @@ Object.assign(ZoteroVim, {
       this._stopSmoothHoldScroll(state, pdfWin);
       const visible = this._flashViewport(pdfWin);
       if (root) {
-        this._renderReaderLinkHints(state, ui, this._reflowLinkTargets(ui, visible));
+        this._renderReaderLinkHints(state, ui, this._reflowLinkTargets(ui, visible), visible);
         return;
       }
       const pages = [...new Set(this._readerVisibleLinkPages(ui, visible))].filter(index =>
@@ -440,6 +446,7 @@ Object.assign(ZoteroVim, {
       const seen = new Set();
       const positioned = [];
       const viewport = this._flashViewport(pdfWin);
+      viewport.linkPages = new Map();
       const readablePages = new Set();
       const textTargets = [...this._readerTextLinkTargets(ui, pages, viewport, readablePages)];
       for (const target of targets) {
@@ -467,7 +474,7 @@ Object.assign(ZoteroVim, {
       }
       // An annotation can cover a link; retain both as independently selectable targets.
       positioned.push(...this._readerAnnotationHintTargets(ui, pages, viewport));
-      this._renderReaderLinkHints(state, ui, positioned);
+      this._renderReaderLinkHints(state, ui, positioned, viewport);
     } catch (e) {
       if (state._readerLinkHints !== ui) return;
       this._closeReaderLinkHints(state);
@@ -519,39 +526,229 @@ Object.assign(ZoteroVim, {
     return positioned;
   },
 
-  _renderReaderLinkHints(state, ui, positioned) {
+  /** Split along the longer axis only when nearby labels would crowd each other. */
+  _readerHintRegions(items, viewport) {
+    const alphabet = this._hintAlphabet();
+    if (items.length <= alphabet.length) return null;
+    // Overlapping 112 x 88 windows catch runs straddling a cell boundary.
+    // Eighteen typical 34 x 18 labels would already exceed the window area.
+    const cells = new Map();
+    const dense = items.some(({ rects: [rect] }) => {
+      const x = Math.floor(rect.left / 56), y = Math.floor(rect.top / 44);
+      for (const col of [x, x + 1]) {
+        for (const row of [y, y + 1]) {
+          const key = col + ',' + row;
+          const count = (cells.get(key) || 0) + 1;
+          if (count >= 18) return true;
+          cells.set(key, count);
+        }
+      }
+      return false;
+    });
+    const area = (viewport.right - viewport.left) * (viewport.bottom - viewport.top);
+    if (!dense && items.length * 34 * 18 < area * 0.5) return null;
+
+    const regions = [];
+    const split = (group, count) => {
+      let left = Infinity, top = Infinity, right = 0, bottom = 0;
+      for (const item of group) {
+        for (const rect of item.rects) {
+          left = Math.min(left, rect.left);
+          top = Math.min(top, rect.top);
+          right = Math.max(right, rect.right);
+          bottom = Math.max(bottom, rect.bottom);
+        }
+      }
+      const width = right - left, height = bottom - top;
+      if (count === 1) {
+        regions.push({ group, label: alphabet[regions.length],
+          rects: [{ left, top, right, bottom, width, height }] });
+        return;
+      }
+      const axis = width > height ? 'left' : 'top';
+      group.sort((a, b) => a.rects[0][axis] - b.rects[0][axis]);
+      const half = Math.floor(count / 2);
+      const mid = Math.floor(group.length * half / count);
+      split(group.slice(0, mid), half);
+      split(group.slice(mid), count - half);
+    };
+    // Keep the first key within the existing label budget, even past 26² targets.
+    split(items, Math.min(alphabet.length, Math.ceil(items.length / 20)));
+    return regions;
+  },
+
+  /** Index source fragments and occupied slots separately from DOM layout. */
+  _placeReaderHints(ui, badges, parent) {
+    const { left, top, right, bottom } = ui.viewport;
+    const grid = new Map();
+    const visit = (box, fn) => {
+      for (let x = Math.floor(box.left / 48); x <= Math.floor(box.right / 48); x++) {
+        for (let y = Math.floor(box.top / 48); y <= Math.floor(box.bottom / 48); y++) {
+          if (fn(x * 65536 + y)) return true;
+        }
+      }
+      return false;
+    };
+    const add = box => visit(box, key => {
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(box);
+    });
+    for (const badge of badges) {
+      if (!badge.group) for (const rect of badge.rects) add(rect);
+    }
+    // Read all dimensions before writing positions. Prefix filtering never measures again.
+    const sizes = badges.map(b => b.el.getBoundingClientRect?.());
+    for (const [i, badge] of badges.entries()) {
+      const rect = badge.rects[0];
+      const w = Math.ceil(sizes[i]?.width || badge.restEl.textContent.length * 6 + 8);
+      const h = Math.ceil(sizes[i]?.height || 16);
+      const x = badge.group ? rect.left + (rect.width - w) / 2 : rect.left;
+      const y = badge.group ? rect.top + (rect.height - h) / 2 : rect.top - h - 2;
+      let slot, fallback;
+      const tryAt = (cx, cy) => {
+        const l = Math.max(left, Math.min(cx, right - w));
+        const t = Math.max(top, Math.min(cy, bottom - h));
+        const box = { left: l, top: t, right: l + w, bottom: t + h, occupied: true };
+        let coversText = false;
+        const taken = visit({ left: l - 2, top: t - 2, right: l + w + 2, bottom: t + h + 2 },
+          key => grid.get(key)?.some(other => {
+            if (l >= other.right + 2 || l + w + 2 <= other.left
+                || t >= other.bottom + 2 || t + h + 2 <= other.top) return false;
+            if (other.occupied) return true;
+            coversText = true;
+            return false;
+          }));
+        if (taken) return;
+        if (!coversText) slot = box;
+        fallback ||= box;
+      };
+      for (const row of [y, rect.bottom + 2, y - h - 2, rect.bottom + h + 4]) {
+        for (const dx of [0, -w / 2, w / 2, -w - 2, w + 2]) {
+          tryAt(x + dx, row);
+          if (slot) break;
+        }
+        if (slot) break;
+      }
+      // Expand outward for coincident anchors. Prefer covering text to hiding a key.
+      for (let r = 2; !slot && !fallback && r <= 8; r++) {
+        for (let k = -r; k <= r && !slot; k++) {
+          for (const [a, b] of [[k, -r], [k, r], [-r, k], [r, k]]) {
+            tryAt(x + a * (w + 2), y + b * (h + 2));
+            if (slot) break;
+          }
+        }
+      }
+      // A narrow split pane may only have space farther down the same column.
+      if (!slot && !fallback) {
+        for (let row = top; row + h <= bottom && !slot && !fallback; row += h + 2) {
+          for (let col = left; col + w <= right && !slot; col += w + 2) tryAt(col, row);
+        }
+      }
+      slot ||= fallback || { left, top, right: left + w, bottom: top + h, occupied: true };
+      add(slot);
+      badge.el.style.left = slot.left + 'px';
+      badge.el.style.top = slot.top + 'px';
+      if (badge.group) continue;
+      const sx = slot.left + w / 2, sy = slot.top + h / 2;
+      const dx = Math.max(rect.left, Math.min(sx, rect.right)) - sx;
+      const dy = Math.max(rect.top, Math.min(sy, rect.bottom)) - sy;
+      const length = Math.hypot(dx, dy);
+      if (length < 22) continue;
+      const line = ui.doc.createElement('div');
+      line.style.cssText = 'position:fixed;pointer-events:none;z-index:99998;height:1px;' +
+        'transform-origin:0 50%;opacity:.75;background:' + badge.el.style.borderColor +
+        ';left:' + sx + 'px;top:' + sy + 'px;width:' + length + 'px;transform:rotate(' +
+        Math.atan2(dy, dx) + 'rad);';
+      parent.appendChild(line);
+      badge.parts.push(line);
+    }
+  },
+
+  /** Build one layer at a time, with one non-interactive tint per visible fragment. */
+  _drawReaderHints(ui, items) {
+    const { doc } = ui;
+    const parent = doc.createDocumentFragment?.() || doc.body;
+    const link = { background: '#f3ce8b', color: '#482d09', borderColor: '#aa7934' };
+    const citation = { background: '#afd6c9', color: '#10382f', borderColor: '#568579' };
+    const annotation = { background: '#b6cdef', color: '#162f54', borderColor: '#627fa9' };
+    const region = { background: '#e0d6f4', color: '#382653', borderColor: '#866ca8' };
+    for (const { target, rects, group, label } of items) {
+      const badge = this._createHintBadge(doc, label, null, 0, rects[0], parent);
+      Object.assign(badge, { target, rects, group, parts: [badge.el] });
+      ui.badges.push(badge);
+      badge.el.setAttribute('data-zv-link-hint', '');
+      let palette = link;
+      if (group) {
+        palette = region;
+        badge.el.style.fontSize = '13px';
+      } else if (target.annotationKey) {
+        palette = annotation;
+        badge.el.setAttribute('data-zv-annotation-hint', '');
+      } else if (this._readerLinkHasPreview(target)) {
+        if (target.references || target.citationLabel) palette = citation;
+        badge.restEl.textContent += ' ›';
+      }
+      Object.assign(badge.el.style, palette);
+      badge.prefixEl.style.color = palette.color;
+      badge.prefixEl.style.opacity = '0.55';
+      for (const rect of rects) {
+        const mark = doc.createElement('div');
+        mark.setAttribute('data-zv-link-highlight', label);
+        mark.style.cssText = 'position:fixed;pointer-events:none;z-index:99997;border-radius:3px;' +
+          'left:' + rect.left + 'px;top:' + rect.top + 'px;width:' + rect.width + 'px;height:' +
+          rect.height + 'px;background:' + palette.borderColor + (group ? '12' : '36') +
+          (group ? ';box-shadow:inset 0 0 0 1px ' + palette.borderColor + '99' : '');
+        parent.appendChild(mark);
+        badge.parts.push(mark);
+      }
+    }
+    if (parent !== doc.body) doc.body.appendChild(parent);
+    const lines = doc.createDocumentFragment?.() || doc.body;
+    this._placeReaderHints(ui, ui.badges, lines);
+    if (lines !== doc.body && lines.firstChild) doc.body.appendChild(lines);
+  },
+
+  _setReaderHintHidden(badge, hidden) {
+    for (const part of badge.parts) part.hidden = hidden;
+  },
+
+  _restoreReaderRegions(ui) {
+    if (!ui.regions || ui.badges === ui.regions) return;
+    for (const badge of ui.badges) for (const part of badge.parts) part.remove();
+    ui.badges = ui.regions;
+    for (const badge of ui.badges) this._setReaderHintHidden(badge, false);
+  },
+
+  _renderReaderLinkHints(state, ui, positioned, viewport) {
     const { zh } = ui;
     if (!positioned.length) {
       this._closeReaderLinkHints(state);
       this._showStatus(state, zh ? '当前窗格没有可见链接或标注' : 'No visible links or annotations');
       return;
     }
-    positioned.sort((a, b) => a.rects[0].top - b.rects[0].top || a.rects[0].left - b.rects[0].left);
-    const labels = this._flashLabels(positioned.length, new Set());
-    // Keep the three categories distinct even on themes with a green accent.
-    const link = { background: '#f3ce8b', color: '#482d09', borderColor: '#aa7934' };
-    const citation = { background: '#afd6c9', color: '#10382f', borderColor: '#568579' };
-    const annotation = { background: '#b6cdef', color: '#162f54', borderColor: '#627fa9' };
-    for (const [i, item] of positioned.entries()) {
-      const rect = item.rects[0];
-      const badge = this._createHintBadge(ui.doc, labels[i], null, 0, rect);
-      badge.target = item.target;
-      badge.el.setAttribute('data-zv-link-hint', '');
-      let palette = link;
-      if (item.target.annotationKey) {
-        badge.el.setAttribute('data-zv-annotation-hint', '');
-        palette = annotation;
-      } else if (this._readerLinkHasPreview(item.target)) {
-        if (item.target.references || item.target.citationLabel) palette = citation;
-        badge.restEl.textContent += ' ›';
-      }
-      Object.assign(badge.el.style, palette);
-      badge.prefixEl.style.color = palette.color;
-      ui.badges.push(badge);
+    ui.viewport = { left: viewport.left, top: viewport.top,
+      right: viewport.right, bottom: viewport.bottom };
+    for (const item of positioned) {
+      item.rects = item.rects.map(rect => {
+        const left = Math.max(rect.left, viewport.left), top = Math.max(rect.top, viewport.top);
+        const right = Math.min(rect.right, viewport.right);
+        const bottom = Math.min(rect.bottom, viewport.bottom);
+        return { left, top, right, bottom, width: right - left, height: bottom - top };
+      });
     }
-    this._layoutHintBadges(ui.doc, ui.badges, false);
-    this._showStatus(state, zh ? '输入标签（青绿：引文 · 蓝：标注 · 金：链接） · Esc 取消'
-      : 'Type a label (teal: citation · blue: annotation · gold: link) · Esc cancels');
+    positioned.sort((a, b) => a.rects[0].top - b.rects[0].top || a.rects[0].left - b.rects[0].left);
+    const regions = this._readerHintRegions(positioned, viewport);
+    if (regions) {
+      this._drawReaderHints(ui, regions);
+      ui.regions = ui.badges;
+      this._showStatus(state, zh ? '输入首字母展开分区 · Esc 取消' : 'Type first key to expand · Esc cancels');
+    } else {
+      const labels = this._flashLabels(positioned.length, new Set());
+      positioned.forEach((item, i) => { item.label = labels[i]; });
+      this._drawReaderHints(ui, positioned);
+      this._showStatus(state, zh ? '输入标签（青绿：引文 · 蓝：标注 · 金：链接） · Esc 取消'
+        : 'Type a label (teal: citation · blue: annotation · gold: link) · Esc cancels');
+    }
     ui.statusTimer = state._statusTimer;
   },
 
@@ -628,6 +825,7 @@ Object.assign(ZoteroVim, {
         preview.copying = false;
       } else if (preview) {
         preview.el.remove();
+        ui.prefix = preview.sourcePrefix;
         ui.linkPreview = null;
         this._refreshReaderLinkChoices(ui, ui.badges);
         return true;
@@ -665,7 +863,20 @@ Object.assign(ZoteroVim, {
       const next = ui.prefix + key.toUpperCase();
       const exact = choices.find(choice => choice.label === next);
       if (exact) {
-        if (preview?.copying) {
+        if (exact.group) {
+          const labels = this._flashLabels(exact.group.length, new Set());
+          exact.group.forEach((item, i) => { item.label = next + labels[i]; });
+          for (const badge of ui.regions) this._setReaderHintHidden(badge, true);
+          ui.prefix = next;
+          ui.badges = [];
+          try {
+            this._drawReaderHints(ui, exact.group);
+            this._refreshReaderLinkChoices(ui, ui.badges);
+          } catch (e) {
+            this._closeReaderLinkHints(state);
+            Zotero.debug('[ZoteroVim] expand link hints: ' + e);
+          }
+        } else if (preview?.copying) {
           this._copyReaderLinkChoices(state, ui, [exact]);
           if (state._readerLinkHints === ui) this._refreshReaderLinkChoices(ui, choices);
         } else if (!preview && this._readerLinkHasPreview(exact.target)) {
@@ -684,8 +895,15 @@ Object.assign(ZoteroVim, {
 
   _refreshReaderLinkChoices(ui, choices) {
     const preview = ui.linkPreview;
+    if (!preview && ui.regions && !ui.prefix) {
+      this._restoreReaderRegions(ui);
+      return;
+    }
     for (const choice of choices) {
-      choice.el.hidden = !choice.label.startsWith(ui.prefix);
+      const hidden = !choice.label.startsWith(ui.prefix);
+      if (preview) choice.el.hidden = hidden;
+      else this._setReaderHintHidden(choice, hidden);
+      if (!preview && (hidden || choice.group)) continue;
       choice.prefixEl.textContent = ui.prefix;
       choice.restEl.textContent = choice.label.slice(ui.prefix.length)
         + (!preview && this._readerLinkHasPreview(choice.target) ? ' ›' : '');
@@ -753,13 +971,14 @@ Object.assign(ZoteroVim, {
       el.appendChild(list);
       el.appendChild(footer);
       doc.body.appendChild(el);
+      const sourcePrefix = ui.prefix;
       ui.prefix = '';
-      ui.linkPreview = { el, choices, footer, target, selected: null, marked: new Set() };
+      ui.linkPreview = { el, sourcePrefix, choices, footer, target, selected: null, marked: new Set() };
       if (target.citationLabel) {
         this._loadReaderCitationPreview(state, ui, ui.linkPreview);
       }
       this._updateReaderLinkPreviewFooter(ui);
-      for (const badge of ui.badges) badge.el.hidden = true;
+      for (const badge of ui.badges) this._setReaderHintHidden(badge, true);
     } catch (e) {
       this._closeReaderLinkHints(state);
       Zotero.debug('[ZoteroVim] open link preview: ' + e);
@@ -861,8 +1080,10 @@ Object.assign(ZoteroVim, {
       this._updateIndicator(state);
     }
     try { ui.linkPreview?.el.remove(); } catch (_) {}
-    for (const badge of ui.badges) {
-      try { badge.el.remove(); } catch (_) {}
+    for (const badge of new Set([...ui.badges, ...(ui.regions || [])])) {
+      for (const part of badge.parts) {
+        try { part.remove(); } catch (_) {}
+      }
     }
   },
 

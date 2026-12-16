@@ -917,6 +917,59 @@ check('Reading Mode Flash finds visible text and selects it', () => {
   assert.equal(state._readerFlash, null);
 });
 
+check('Reading Mode f clips wrapped links and expands dense regions without rescanning', () => {
+  const r = reflowFixture();
+  const f = fixture();
+  f.sdtView._iframeWindow = r.win;
+  f.state.activePdfWin = r.win;
+  const press = key => z._onKeyDown({ key, preventDefault() {}, stopImmediatePropagation() {} },
+    f.reader, f.state, r.win);
+  let reads = 0;
+  const anchors = Array.from({ length: 240 }, (_, i) => {
+    const el = r.doc.createElement('a');
+    el.setAttribute('href', 'https://example.org/' + i);
+    const left = 50 + (i % 20) * 10, top = 100 + Math.floor(i / 20) * 10;
+    el.getClientRects = () => {
+      reads++;
+      const rect = { left, top, right: left + 9, bottom: top + 10, width: 9, height: 10 };
+      return i ? [rect] : [rect,
+        { left: -10, top: 118, right: 18, bottom: 128, width: 28, height: 10 }];
+    };
+    return el;
+  });
+  r.root.querySelectorAll = () => anchors.slice(0, 1);
+  press('f');
+  const wrapped = f.state._readerLinkHints.badges[0];
+  assert.equal(wrapped.rects.length, 2);
+  assert.equal(wrapped.rects[1].width, 18);
+  assert.match(wrapped.parts[2].style.cssText, /width:18px/);
+  press('Escape');
+  assert.ok(wrapped.parts.every(part => !part.isConnected));
+  r.root.querySelectorAll = () => anchors;
+  const { performance } = require('node:perf_hooks');
+  const times = [];
+  for (let i = 0; i < 11; i++) {
+    reads = 0;
+    const start = performance.now();
+    press('f');
+    times.push(performance.now() - start);
+    const ui = f.state._readerLinkHints;
+    assert.ok(ui.regions.length <= 26);
+    const region = ui.regions[0];
+    press(region.label);
+    assert.equal(ui.badges.length, region.group.length);
+    assert.ok(ui.badges.every(b => b.label.length === 2 && b.label[0] === region.label));
+    assert.equal(reads, anchors.length);
+    const detail = ui.badges[0];
+    press('Escape');
+    assert.equal(f.state._readerLinkHints, null);
+    assert.ok([...region.parts, ...detail.parts].every(part => !part.isConnected));
+  }
+  const median = times.sort((a, b) => a - b)[5];
+  console.log('  Reading Mode mock 240 targets, median f ' + median.toFixed(2) + ' ms');
+  assert.ok(median < 100);
+});
+
 check('Reading Mode f distinguishes citations, URLs and annotations and confirms jumps', async () => {
   const r = reflowFixture();
   const f = fixture();

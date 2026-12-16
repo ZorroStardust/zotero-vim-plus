@@ -4244,7 +4244,7 @@ Object.assign(ZoteroVim, {
    * Create one badge element for a target.  The label is split into a dim
    * prefix span (typed part) and a bold rest span (still to be typed).
    */
-  _createHintBadge(doc, label, textNode, offset, targetRect = null) {
+  _createHintBadge(doc, label, textNode, offset, targetRect = null, parent = doc.body) {
     const rect = (textNode && this._hintTextRect(doc, textNode, offset)) || targetRect;
     if (!rect) return null;
 
@@ -4266,7 +4266,7 @@ Object.assign(ZoteroVim, {
       'padding:1px 3px;border-radius:2px;' +
       'z-index:99999;pointer-events:none;' +
       'border:1px solid var(--zv-theme-hint-border, #b8960c);';
-    doc.body.appendChild(badge);
+    parent.appendChild(badge);
     return {
       label,
       textNode,

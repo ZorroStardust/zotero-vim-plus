@@ -1723,6 +1723,98 @@ async function main() {
     assert.equal(pane.history, 1);
   });
 
+  await check('crowded corner labels stay in the pane and guide lines leave with them', () => {
+    const f = fixture();
+    const pane = prepareLinkPane(f.primary);
+    pane.win.innerWidth = 90;
+    pane.view._pdfPages = { 0: { overlays: Array.from({ length: 26 }, (_, i) => ({
+      type: 'external-link', url: 'https://example.org/' + i,
+      position: { pageIndex: 0, rects: [[i, 782, i + 2, 796]] },
+    })) } };
+    key(f, 'f');
+    const { badges } = f.state._readerLinkHints;
+    assert.equal(badges.length, 26);
+    assert.ok(badges.some(b => b.parts.length === 3));
+    const slots = [];
+    for (const badge of badges) {
+      const x = parseFloat(badge.el.style.left), y = parseFloat(badge.el.style.top);
+      assert.ok(x >= 0 && x + 26 <= 90 && y >= 0 && y + 16 <= 480);
+      assert.ok(slots.every(s => Math.abs(s.x - x) >= 26 || Math.abs(s.y - y) >= 16));
+      slots.push({ x, y });
+    }
+    key(f, 'Escape');
+    assert.equal(pane.doc.body.children.length, 1);
+  });
+
+  await check('f budgets geometry reads, expands dense groups lazily and cleans up', () => {
+    const { performance } = require('node:perf_hooks');
+    for (const count of [80, 520]) {
+      const f = fixture();
+      const pane = prepareLinkPane(f.primary);
+      const dense = count > 100;
+      const div = pane.app.pdfViewer.getPageView(0).div;
+      const bounds = div.getBoundingClientRect;
+      let reads = 0;
+      div.getBoundingClientRect = () => { reads++; return bounds(); };
+      pane.view._pdfPages = { 0: { overlays: Array.from({ length: count }, (_, i) => {
+        const x = 20 + (i % 20) * (dense ? 10 : 27);
+        const y = 700 - Math.floor(i / 20) * (dense ? 10 : 60);
+        return { type: 'external-link', url: 'https://example.org/' + i,
+          position: { pageIndex: 0, rects: [[x, y, x + 9, y + 10]] } };
+      }) } };
+      const open = [], prefix = [];
+      for (let run = 0; run < 11; run++) {
+        reads = 0;
+        const start = performance.now();
+        key(f, 'f');
+        open.push(performance.now() - start);
+        const ui = f.state._readerLinkHints;
+        assert.equal(reads, 1);
+        assert.equal(!!ui.regions, dense);
+        const first = ui.badges[0];
+        const original = [first.el.style.left, first.el.style.top];
+        if (dense) {
+          assert.ok(ui.badges.length <= 26);
+          assert.equal(new Set(ui.regions.flatMap(b => b.group.map(i => i.target.url))).size, count);
+          assert.ok(pane.doc.body.children.length <= 53);
+        } else {
+          assert.equal(ui.badges.length, count);
+          for (const b of ui.badges) {
+            b.el.getBoundingClientRect = () => assert.fail('filter forced layout');
+          }
+        }
+        const before = performance.now();
+        key(f, first.label[0]);
+        prefix.push(performance.now() - before);
+        assert.equal(reads, 1);
+        if (dense) {
+          assert.ok(first.parts.every(part => part.hidden));
+          assert.ok(ui.badges.every(b => b.label.startsWith(first.label) && b.label.length === 2));
+          const detail = ui.badges[0];
+          key(f, detail.label[1]);
+          assert.equal(ui.linkPreview.target, detail.target);
+          assert.ok(detail.parts.every(part => part.hidden));
+          key(f, 'Backspace');
+          assert.equal(ui.prefix, first.label);
+          assert.ok(detail.parts.every(part => !part.hidden));
+        } else {
+          assert.ok(ui.badges.at(-1).parts.every(part => part.hidden));
+          assert.ok(first.parts.every(part => !part.hidden));
+        }
+        key(f, 'Backspace');
+        assert.equal(ui.badges[0], first);
+        assert.deepEqual([first.el.style.left, first.el.style.top], original);
+        key(f, 'Escape');
+        assert.equal(pane.doc.body.children.length, 1);
+      }
+      const median = samples => samples.sort((a, b) => a - b)[5];
+      console.log('  PDF mock ' + count + ' targets, median f ' + median(open).toFixed(2)
+        + ' ms, first key ' + median(prefix).toFixed(2) + ' ms');
+      assert.ok(median(open) < (dense ? 100 : 50));
+      assert.ok(median(prefix) < 16);
+    }
+  });
+
   await check('multi-letter link labels support Backspace and stale sources cannot open', () => {
     const f = fixture();
     const pane = prepareLinkPane(f.primary);

@@ -397,6 +397,11 @@ Object.assign(ZoteroVim, {
   },
 
   async _cueReaderHeading(state, pdfWin, entry, position) {
+    if (this._isReadingModeDocument?.(pdfWin?.document)) {
+      const element = this._reflowOutlineElement(pdfWin, entry);
+      if (element) this._showReflowJumpCue(state, pdfWin, [element]);
+      return;
+    }
     const app = pdfWin.PDFViewerApplication;
     const pdfDoc = app?.pdfDocument;
     const viewer = app?.pdfViewer;
@@ -470,6 +475,9 @@ Object.assign(ZoteroVim, {
    * Page-only outlines degrade to page/order matching; an unknown outline starts at zero.
    */
   async _readerOutlineCurrentIndex(entries, pdfWin, reading) {
+    if (this._isReadingModeDocument?.(pdfWin?.document)) {
+      return this._reflowOutlineReadingIndex(entries, pdfWin);
+    }
     const toViewY = point => {
       if (!Number.isFinite(point.top)) return null;
       try {
@@ -507,6 +515,21 @@ Object.assign(ZoteroVim, {
     return selected >= 0 ? selected : first;
   },
 
+  _reflowOutlinePickerCurrent(popup) {
+    if (!popup?.pdfWin || popup.pdfWin.closed) return false;
+    const doc = popup.pdfWin.document;
+    if (!doc || (popup.doc && doc !== popup.doc)) return false;
+    if (popup.readingMode) {
+      const split = this._readerSplitForWindow(popup.reader, popup.pdfWin);
+      return !!split && split.view?._iframeWindow === popup.pdfWin
+        && !!this._isReadingModeDocument?.(doc);
+    }
+    return popup.pdfWin.PDFViewerApplication?.pdfDocument === popup.pdfDoc
+      && [popup.reader?._internalReader?._primaryView,
+        popup.reader?._internalReader?._secondaryView]
+        .some(view => view?._iframeWindow === popup.pdfWin);
+  },
+
   /**
    * Both <space>fh and tree-local / open this picker in the originating PDF
    * pane. Hiding the existing tree preserves its nodes, selection and scroll.
@@ -518,7 +541,8 @@ Object.assign(ZoteroVim, {
       return;
     }
     const app = pdfWin?.PDFViewerApplication;
-    if (!app?.pdfDocument) {
+    const readingMode = this._isReadingModeDocument?.(pdfWin?.document);
+    if (!readingMode && !app?.pdfDocument) {
       this._showStatus(state, app ? 'PDF is still loading'
         : 'Search is only available in PDF readers', 1500);
       return;
@@ -556,7 +580,9 @@ Object.assign(ZoteroVim, {
     overlay.appendChild(modal);
     const popup = {
       overlay, input, list, status, pdfWin, reader, state, zh, captions,
-      pdfDoc: app.pdfDocument,
+      pdfDoc: app?.pdfDocument || null,
+      readingMode,
+      doc: pdfWin.document,
       readingPosition: this._readerOutlineReadingPosition(pdfWin), selectionTouched: false,
       outlineOverlay: fromOutline ? state._outlineExplorerOverlay : null,
       outlineScrollTop: state._outlineExplorerList?.scrollTop || 0,
@@ -583,14 +609,18 @@ Object.assign(ZoteroVim, {
     input.focus();
     try {
       if (captions) {
-        const entries = await this._readerCaptionTargets(state, reader, pdfWin);
+        const entries = readingMode
+          ? (await this._reflowCaptionTargets(state, reader, pdfWin))
+            .filter(entry => entry.element?.isConnected)
+          : await this._readerCaptionTargets(state, reader, pdfWin);
         if (state._outlinePicker !== popup) return;
         popup.items = entries.map(entry => {
           const alias = (entry.kind === 'figure' ? 'Figure Fig 图 ' : 'Table 表 ') + entry.label;
+          const pageLabel = Number.isInteger(entry.pageIndex)
+            ? 'p. ' + (entry.pageIndex + 1) + ' 第 ' + (entry.pageIndex + 1) + ' 页' : '';
           return { entry, breadcrumb: '', titleFields: [entry.title, alias]
-            .map(value => this._pickerSearchField(value)), pathFields: [
-            this._pickerSearchField('p. ' + (entry.pageIndex + 1) + ' 第 ' + (entry.pageIndex + 1) + ' 页'),
-          ] };
+            .map(value => this._pickerSearchField(value)),
+            pathFields: pageLabel ? [this._pickerSearchField(pageLabel)] : [] };
         });
       } else {
         const tree = popup.outlineOverlay && state.outlineExplorerTree
@@ -617,7 +647,7 @@ Object.assign(ZoteroVim, {
         : (zh ? '目录加载失败' : 'Error loading outline');
     }
     if (state._outlinePicker !== popup) return;
-    if (pdfWin.PDFViewerApplication?.pdfDocument !== popup.pdfDoc) {
+    if (!this._reflowOutlinePickerCurrent(popup)) {
       this._closeReaderOutlinePicker(state, false);
       return;
     }
@@ -731,24 +761,18 @@ Object.assign(ZoteroVim, {
     const popup = state._outlinePicker;
     const item = popup?.filtered[popup.selected];
     if (!item || popup.activating) return;
-    const ir = popup.reader?._internalReader;
-    if (![ir?._primaryView, ir?._secondaryView]
-      .some(view => view?._iframeWindow === popup.pdfWin)
-        || popup.pdfWin.PDFViewerApplication?.pdfDocument !== popup.pdfDoc) {
+    if (!this._reflowOutlinePickerCurrent(popup)) {
       this._closeReaderOutlinePicker(state, false);
       return;
     }
     popup.activating = true;
-    const isCurrent = () => state._outlinePicker === popup && !popup.pdfWin.closed
-      && popup.pdfWin.PDFViewerApplication?.pdfDocument === popup.pdfDoc
-      && [ir?._primaryView, ir?._secondaryView].some(view => view?._iframeWindow === popup.pdfWin);
+    const isCurrent = () => state._outlinePicker === popup
+      && this._reflowOutlinePickerCurrent(popup);
     const ok = popup.captions
       ? await this._goToReaderCaption(state, popup.reader, popup.pdfWin, item.entry, isCurrent)
       : await this._goToReaderHeading(state, popup.reader, popup.pdfWin, item.entry, isCurrent);
     if (state._outlinePicker !== popup) return;
-    if (![ir?._primaryView, ir?._secondaryView]
-      .some(view => view?._iframeWindow === popup.pdfWin)
-        || popup.pdfWin.PDFViewerApplication?.pdfDocument !== popup.pdfDoc) {
+    if (!this._reflowOutlinePickerCurrent(popup)) {
       this._closeReaderOutlinePicker(state, false);
       return;
     }
@@ -842,7 +866,7 @@ Object.assign(ZoteroVim, {
         part.content.every(child => typeof child?.text === 'string') ? '' : ' ') : '';
     const captions = [];
     const bodies = new Map();
-    for (const block of blocks) {
+    for (const [blockIndex, block] of blocks.entries()) {
       if (!['caption', 'image', 'table'].includes(block?.type) || block.reference) continue;
       const anchors = block.anchor?.pageRects;
       if (!Array.isArray(anchors)) continue;
@@ -856,7 +880,10 @@ Object.assign(ZoteroVim, {
       if (block.type === 'caption') {
         const title = textOf(block).replace(/\s+/gu, ' ').trim();
         const label = this._readerCaptionLabel(title);
-        if (label) captions.push({ ...label, title, pageIndex, left: rect[0], top: rect[3], rect });
+        if (label) {
+          captions.push({ ...label, title, pageIndex, left: rect[0], top: rect[3], rect,
+            blockIndex });
+        }
       } else if (samePage.length === valid.length) {
         if (!bodies.has(pageIndex)) bodies.set(pageIndex, []);
         bodies.get(pageIndex).push({ kind: block.type === 'image' ? 'figure' : 'table', rect });
@@ -1178,6 +1205,9 @@ Object.assign(ZoteroVim, {
 
   /** Frame the region in the originating pane, shrinking only when it would be clipped. */
   async _goToReaderCaption(state, reader, pdfWin, entry, isCurrent = () => true) {
+    if (this._isReadingModeDocument?.(pdfWin?.document)) {
+      return this._reflowGoToCaption(state, reader, pdfWin, entry, isCurrent);
+    }
     const app = pdfWin.PDFViewerApplication;
     const viewer = app?.pdfViewer;
     const cache = this._readerTargetCache(state, pdfWin);
@@ -1309,6 +1339,17 @@ Object.assign(ZoteroVim, {
 
   /** Step relative to the active pane, wrapping at either end like Neo. */
   async _traverseReaderTargets(state, reader, pdfWin, kind, direction) {
+    if (this._isReadingModeDocument?.(pdfWin?.document)) {
+      if (kind === 'heading') {
+        return this._reflowTraverseHeadings(state, reader, pdfWin, direction);
+      }
+      if (kind === 'bookmark') {
+        return this._reflowTraverseBookmarks(state, reader, pdfWin, direction);
+      }
+      if (kind === 'figure' || kind === 'table') {
+        return this._reflowTraverseCaptions(state, reader, pdfWin, kind, direction);
+      }
+    }
     const bookmark = kind === 'bookmark';
     const pdfDoc = pdfWin?.PDFViewerApplication?.pdfDocument;
     const viewer = pdfWin?.PDFViewerApplication?.pdfViewer;
@@ -1715,6 +1756,32 @@ Object.assign(ZoteroVim, {
   },
 
   async _fetchReaderOutlineTree(reader, pdfWin) {
+    if (this._isReadingModeDocument?.(pdfWin?.document)) {
+      const outline = this._reflowOutlineEntries(reader, pdfWin);
+      if (!outline.length) return [];
+      let nextID = 0;
+      const build = async (nodes, depth = 0, parentID = null) =>
+        Promise.all(nodes.map(async node => {
+          const href = node?.href || node?.location?.href || null;
+          const item = {
+            id: 'outline-' + (++nextID),
+            parentID,
+            depth,
+            title: String(node?.title || node?.label || '(untitled)')
+              .replace(/\s+/g, ' ').trim() || '(untitled)',
+            dest: null,
+            url: href || node?.url || null,
+            href,
+            pageIndex: null,
+            expanded: depth === 0,
+            children: [],
+            hint: '',
+          };
+          item.children = await build(node?.items || node?.children || [], depth + 1, item.id);
+          return item;
+        }));
+      return build(outline, 0, null);
+    }
     const app = pdfWin.PDFViewerApplication || reader?._internalReader?._primaryView?._iframeWindow?.PDFViewerApplication;
     const pdfDoc = app?.pdfDocument;
     let outline = null;
@@ -1954,6 +2021,9 @@ Object.assign(ZoteroVim, {
 
   async _goToReaderOutlineEntry(reader, pdfWin, entry) {
     try {
+      if (this._isReadingModeDocument?.(pdfWin?.document)) {
+        return await this._reflowOutlineJump(reader, pdfWin, entry);
+      }
       const app = pdfWin?.PDFViewerApplication;
       const pdfDoc = app?.pdfDocument;
       const linkService = app?.pdfLinkService;
@@ -2570,6 +2640,21 @@ Object.assign(ZoteroVim, {
     state.visualCursor = null;   // always start fresh — old textNode may be stale
     state.visualPreferredX = null;
     this._setMode(state, 'visual');
+    if (this._isReadingModeDocument?.(pdfWin.document)) {
+      try {
+        const sel = pdfWin.getSelection();
+        const root = this._reflowRoot(pdfWin.document);
+        if (sel && !sel.isCollapsed && sel.anchorNode?.nodeType === 3
+            && root?.contains(sel.anchorNode)) {
+          state.visualCursor = { textNode: sel.anchorNode, offset: sel.anchorOffset };
+          state.visualPreferredX = this._cursorCurrentX(pdfWin.document, sel, null);
+          this._updateVisualCursor(state, pdfWin);
+          return;
+        }
+      } catch (_) {}
+      this._showVisualHints(state, pdfWin, 'visual');
+      return;
+    }
     try {
       const sel = pdfWin.getSelection();
       if (sel && !sel.isCollapsed) {
@@ -2593,6 +2678,9 @@ Object.assign(ZoteroVim, {
 
   _ensureCursorCaret(state, pdfWin) {
     try {
+      if (this._isReadingModeDocument?.(pdfWin.document)) {
+        return this._reflowEnsureCaret(state, pdfWin);
+      }
       const sel = pdfWin.getSelection();
       if (!sel) return false;
       if (sel.rangeCount > 0 && !sel.isCollapsed) {
@@ -2713,6 +2801,13 @@ Object.assign(ZoteroVim, {
 
   _cursorMoveLineOnce(state, pdfWin, direction) {
     try {
+      if (this._isReadingModeDocument?.(pdfWin.document)) {
+        if (!this._reflowEnsureCaret(state, pdfWin)) return false;
+        const moved = this._reflowMoveLineOnce(state, pdfWin, direction);
+        if (!moved) this._showStatus(state,
+          direction > 0 ? '→ document end' : '→ document top', 900);
+        return moved;
+      }
       if (!this._ensureCursorCaret(state, pdfWin)) return false;
       const doc = pdfWin.document;
       const sel = pdfWin.getSelection();
@@ -3371,6 +3466,9 @@ Object.assign(ZoteroVim, {
   },
 
   _readerTextPoint(doc, node, offset) {
+    if (this._isReadingModeDocument?.(doc)) {
+      return this._reflowTextPoint(doc, node, offset, 'forward');
+    }
     if (node.nodeType === 3) return { node, offset };
     const layer = node.closest?.('.textLayer');
     if (!layer) return null;
@@ -3464,6 +3562,9 @@ Object.assign(ZoteroVim, {
     if (!anchor?.node?.isConnected || !focus?.node?.isConnected
         || (anchor.node.ownerDocument && anchor.node.ownerDocument !== doc)
         || (focus.node.ownerDocument && focus.node.ownerDocument !== doc)) return false;
+    if (this._isReadingModeDocument?.(doc)) {
+      return this._reflowApplyReaderVisualSelection(state, pdfWin, anchor, focus, options);
+    }
     const result = this._readerVisualRuns(doc, anchor, focus,
       options.keys || this._readingOrderKeys(doc, state));
     if (!result) return false;
@@ -3508,6 +3609,9 @@ Object.assign(ZoteroVim, {
   },
 
   _cursorOrderedTextNodes(doc, state = null) {
+    if (this._isReadingModeDocument?.(doc)) {
+      return this._reflowTextSpans({ document: doc }).map(span => span.textNode);
+    }
     return this._readingOrderKeys(doc, state).items.map(it => it.node);
   },
 
@@ -3559,6 +3663,11 @@ Object.assign(ZoteroVim, {
 
   _cursorMoveWord(state, pdfWin, direction, bigWord, count) {
     const doc = pdfWin.document;
+    if (this._isReadingModeDocument?.(doc)) {
+      if (!this._reflowEnsureCaret(state, pdfWin)) return;
+      this._reflowMoveWord(state, pdfWin, direction, bigWord, count);
+      return;
+    }
     const sel = pdfWin.getSelection();
     if (!sel) return;
     const keys = this._readingOrderKeys(doc, state);
@@ -3594,7 +3703,9 @@ Object.assign(ZoteroVim, {
       if (!this._ensureCursorCaret(state, pdfWin)) return;
       const sel = pdfWin.getSelection();
       if (!sel?.focusNode) return;
-      const target = this._lineBoundaryTarget(pdfWin.document, sel.focusNode, sel.focusOffset, toEnd, state);
+      const target = this._isReadingModeDocument?.(pdfWin.document)
+        ? this._reflowLineBoundaryTarget(pdfWin, sel.focusNode, sel.focusOffset, toEnd)
+        : this._lineBoundaryTarget(pdfWin.document, sel.focusNode, sel.focusOffset, toEnd, state);
       if (!target?.node) return;
 
       const r = pdfWin.document.createRange();
@@ -3648,6 +3759,12 @@ Object.assign(ZoteroVim, {
   },
 
   _cursorLineTextNodes(doc, focusNode, state = null) {
+    if (this._isReadingModeDocument?.(doc)) {
+      const selection = doc.defaultView?.getSelection?.();
+      const focusOffset = selection?.focusNode === focusNode ? selection.focusOffset : 0;
+      return this._reflowCurrentLineTextNodes(
+        doc.defaultView || { document: doc }, focusNode, focusOffset);
+    }
     const focusEl = focusNode?.nodeType === 3 ? focusNode.parentElement : focusNode;
     const { lines } = this._cursorVisibleLines(doc, state);
     for (const line of lines) {
@@ -3755,6 +3872,14 @@ Object.assign(ZoteroVim, {
       pdfWin.focus();
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
       if (!endpoints) return;
+      if (this._isReadingModeDocument?.(pdfWin.document)) {
+        const target = this._reflowLineBoundaryTarget(pdfWin,
+          endpoints.focus.node, endpoints.focus.offset, toEnd);
+        if (target?.node) {
+          this._reflowApplyReaderVisualSelection(state, pdfWin, endpoints.anchor, target);
+        }
+        return;
+      }
       const target = this._lineBoundaryTarget(pdfWin.document,
         endpoints.focus.node, endpoints.focus.offset, toEnd, state);
       if (target?.node) this._setVisualSelectionFromAnchor(state, pdfWin, target.node, target.offset);
@@ -3911,6 +4036,14 @@ Object.assign(ZoteroVim, {
       const start = this._readerSnapshotPoint(objectRange.snapshot, objectRange.start);
       const end = this._readerSnapshotPoint(objectRange.snapshot, objectRange.end);
       if (!start || !end) return false;
+      if (this._isReadingModeDocument?.(pdfWin.document)) {
+        if (object === 'word') {
+          const token = this._reflowWordTokenAt(pdfWin, { node, offset });
+          if (!token) return false;
+          return this._reflowApplyReaderVisualSelection(state, pdfWin, token.start, token.end);
+        }
+        return this._reflowApplyReaderVisualSelection(state, pdfWin, start, end);
+      }
       return this._applyReaderVisualSelection(state, pdfWin, start, end);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _selectVisualTextObject error: ' + e);
@@ -3985,6 +4118,9 @@ Object.assign(ZoteroVim, {
   },
 
   _extendByWord(state, pdfWin, direction, count = 1) {
+    if (this._isReadingModeDocument?.(pdfWin.document)) {
+      return this._reflowExtendByWord(state, pdfWin, direction, count);
+    }
     try {
       pdfWin.focus();
       const keys = this._readingOrderKeys(pdfWin.document, state);
@@ -4263,6 +4399,9 @@ Object.assign(ZoteroVim, {
    */
   _findSentenceStarts(pdfWin, state = null) {
     const doc = pdfWin.document;
+    if (this._isReadingModeDocument?.(doc)) {
+      return this._reflowSentenceHintStarts(pdfWin);
+    }
     const container =
       doc.getElementById('viewerContainer') ||
       doc.querySelector('.pdfViewer') || doc.body;
@@ -4538,6 +4677,9 @@ Object.assign(ZoteroVim, {
    */
   _findWordStartsInSentence(pdfWin, coarseBadge, nextStart, state = null) {
     const doc = pdfWin.document;
+    if (this._isReadingModeDocument?.(doc)) {
+      return this._reflowWordStartsInSentence(pdfWin, coarseBadge, nextStart);
+    }
     const keys = this._readingOrderKeys(doc, state);
     const nodes = keys.items.map(it => it.node);
     const startIdx = this._cursorNodeIndex(nodes, coarseBadge.textNode);
@@ -4637,6 +4779,19 @@ Object.assign(ZoteroVim, {
   _placeCursorNearViewportCenter(state, pdfWin) {
     try {
       const doc = pdfWin.document;
+      if (this._isReadingModeDocument?.(doc)) {
+        const point = this._reflowPointAtViewportCenter(pdfWin);
+        if (!point || !this._reflowSetCaret(pdfWin, point)) return false;
+        state.visualCursor = { textNode: point.node, offset: point.offset };
+        const sel = pdfWin.getSelection();
+        if (state.mode === 'visual') {
+          state.visualPreferredX = this._cursorCurrentX(doc, sel, state.visualPreferredX);
+        } else {
+          state.cursorPreferredX = this._cursorCurrentX(doc, sel, state.cursorPreferredX);
+        }
+        this._updateVisualCursor(state, pdfWin);
+        return true;
+      }
       const container = this._getScrollContainer(pdfWin);
       const rect = container?.getBoundingClientRect?.()
         || { left: 0, right: pdfWin.innerWidth || 800, top: 0, bottom: pdfWin.innerHeight || 800 };
@@ -4703,6 +4858,9 @@ Object.assign(ZoteroVim, {
    * multiple j/k presses.
    */
   _extendByLine(state, pdfWin, direction, count = 1) {
+    if (this._isReadingModeDocument?.(pdfWin.document)) {
+      return this._reflowExtendByLine(state, pdfWin, direction, count);
+    }
     try {
       pdfWin.focus();
       const doc = pdfWin.document;
@@ -4746,6 +4904,9 @@ Object.assign(ZoteroVim, {
 
   /** Extend selection left/right by one character (h/l). */
   _extendByChar(state, pdfWin, direction, count = 1) {
+    if (this._isReadingModeDocument?.(pdfWin.document)) {
+      return this._reflowExtendByChar(state, pdfWin, direction, count);
+    }
     try {
       pdfWin.focus();
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
@@ -4781,6 +4942,9 @@ Object.assign(ZoteroVim, {
   },
 
   _extendByParagraph(state, pdfWin, direction, count = 1) {
+    if (this._isReadingModeDocument?.(pdfWin.document)) {
+      return this._reflowExtendStructural(state, pdfWin, direction, count, 'paragraph');
+    }
     try {
       pdfWin.focus();
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
@@ -4835,6 +4999,9 @@ Object.assign(ZoteroVim, {
    * will miss nodes on page 2+.
    */
   _extendBySentence(state, pdfWin, direction, count = 1) {
+    if (this._isReadingModeDocument?.(pdfWin.document)) {
+      return this._reflowExtendStructural(state, pdfWin, direction, count, 'sentence');
+    }
     try {
       pdfWin.focus();
       const doc = pdfWin.document;
@@ -5064,7 +5231,9 @@ Object.assign(ZoteroVim, {
     try {
       pdfWin.focus();
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
-      if (endpoints) {
+      if (endpoints && this._isReadingModeDocument?.(pdfWin.document)) {
+        this._reflowApplyReaderVisualSelection(state, pdfWin, endpoints.focus, endpoints.anchor);
+      } else if (endpoints) {
         const { focus, anchor } = endpoints;
         const keys = this._readingOrderKeys(pdfWin.document, state);
         this._applyReaderVisualSelection(state, pdfWin, focus, anchor,
@@ -5167,6 +5336,9 @@ Object.assign(ZoteroVim, {
     // Brief flash confirms the action fired (disappears when ✓/✗ arrives).
     const colorName = Object.entries(this.COLORS).find(([, v]) => v === color)?.[0] || color;
     this._showStatus(state, '▶ ' + (opts?.focusComment ? 'note' : colorName), 800);
+    if (this._isReadingModeDocument?.(pdfWin.document)) {
+      return this._createAnnotationFromReadingSelection(state, reader, pdfWin, type, color, opts);
+    }
 
     const params = state._orderedVisual ? null : (state.selectionParams ||
       (Date.now() - this._lastSelectionTS < 10000 ? this._lastSelectionParams : null));
@@ -5842,6 +6014,26 @@ Object.assign(ZoteroVim, {
 
   _searchWordUnderCursor(state, reader, pdfWin, backward = false) {
     try {
+      if (this._isReadingModeDocument?.(pdfWin.document)) {
+        let sel = pdfWin.getSelection?.();
+        if (state.mode !== 'cursor' || !sel?.focusNode
+            || sel.focusNode.nodeType !== 3) {
+          if (!this._placeCursorNearViewportCenter(state, pdfWin)) return;
+          sel = pdfWin.getSelection?.();
+        }
+        if (!sel?.focusNode || sel.focusNode.nodeType !== 3) return;
+        const token = this._reflowWordTokenAt(pdfWin,
+          { node: sel.focusNode, offset: sel.focusOffset || 0 });
+        const word = token ? this._reflowRangeText(pdfWin.document, token.start, token.end) : '';
+        if (!word.trim()) {
+          this._showStatus(state, '✗ no word under cursor', 1200);
+          return;
+        }
+        this._searchReaderText(state, reader, pdfWin, word, backward);
+        this._setMode(state, 'normal');
+        try { pdfWin.getSelection()?.removeAllRanges(); } catch (_) {}
+        return;
+      }
       let sel = pdfWin.getSelection?.();
       if (state.mode !== 'cursor' || !sel?.focusNode) {
         if (!this._placeCursorNearViewportCenter(state, pdfWin)) return;
@@ -6032,6 +6224,79 @@ Object.assign(ZoteroVim, {
     } catch (_) { return true; }
   },
 
+  /**
+   * Toggle Zotero's native Reading Mode for the initiating split. Rapid
+   * toggles are serialized per source base view; enabling waits for the new
+   * SDT overlay to initialize before syncing listeners and focus.
+   */
+  async _toggleReaderReadingMode(state, reader, pdfWin) {
+    const zh = this._isZhLocale();
+    const internal = reader?._internalReader;
+    const setReadingMode = internal?._setReadingMode;
+    if (!internal || typeof setReadingMode !== 'function') {
+      this._showStatus(state, zh
+        ? '✗ 当前 Zotero 不支持阅读模式'
+        : '✗ Reading Mode is not available in this Zotero version', 2000);
+      return;
+    }
+    const split = this._readerSplitForWindow(reader, pdfWin);
+    const sourceField = split?.primary ? '_primaryView' : '_secondaryView';
+    const field = split?.primary ? '_primarySDTView' : '_secondarySDTView';
+    const primary = split?.primary;
+    const source = split ? internal[sourceField] : null;
+    if (!split || !source) {
+      this._showStatus(state, zh ? '✗ 无法切换阅读模式' : '✗ Could not switch reading mode', 2000);
+      return;
+    }
+    const sourceWindow = source._iframeWindow;
+    const sourceDocument = sourceWindow?.document;
+    const current = () => (!state.reader || state.reader === reader)
+      && !sourceWindow?.closed
+      && reader._internalReader === internal
+      && internal[sourceField] === source
+      && source._iframeWindow === sourceWindow
+      && sourceWindow?.document === sourceDocument;
+    const requests = this._readingModeRequests || (this._readingModeRequests = new WeakMap());
+    const previous = requests.get(source);
+    const enabled = !(previous?.internal === internal ? previous.enabled : !!internal[field]);
+    const pending = (previous?.internal === internal ? previous.pending : Promise.resolve())
+      .catch(() => undefined)
+      .then(async () => {
+        if (!current()) return false;
+        const before = internal[field];
+        // Native disabling returns before the overlay DOM finishes init; wait
+        // before destroying a still-initializing view.
+        if (!enabled) await before?.initializedPromise;
+        if (!current() || internal[field] !== before) return false;
+        await setReadingMode.call(internal, primary, enabled);
+        if (!current()) return false;
+        const after = internal[field];
+        if (enabled) await after?.initializedPromise;
+        return internal[field] === after;
+      });
+    const request = { internal, enabled, pending };
+    requests.set(source, request);
+    try {
+      if (!(await pending) || requests.get(source) !== request || !current()) return;
+      const view = this._readerSplitView(reader, primary);
+      this._syncReaderPdfViewListeners(reader, state);
+      if (requests.get(source) !== request || !current()) return;
+      const hostPrimary = internal._lastViewPrimary ?? internal._state?.primary;
+      if ((hostPrimary ?? primary) === primary
+          && this._readerSplitView(reader, primary) === view) {
+        try { view?.focus?.(); } catch (_) {}
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] toggle Reading Mode: ' + e);
+      if (!state.reader || state.reader === reader) {
+        this._showStatus(state, zh
+          ? '✗ 无法切换阅读模式' : '✗ Could not switch reading mode', 3000);
+      }
+    } finally {
+      if (requests.get(source) === request) requests.delete(source);
+    }
+  },
+
   _clearSearch(reader, pdfWin, state = null) {
     // Normal-mode Escape also dismisses annotation selection. Keys forwarded
     // from chrome do not reach PdfView's own Escape handler.
@@ -6130,7 +6395,14 @@ Object.assign(ZoteroVim, {
       // First press (or unknown last annotation): find nearest from current page.
       if (targetIdx < 0) {
         const active = pdfWin || internalReader._primaryView?._iframeWindow;
-        const currentPage = (active?.PDFViewerApplication?.pdfViewer?.currentPageNumber - 1) || 0;
+        let currentPage = (active?.PDFViewerApplication?.pdfViewer?.currentPageNumber - 1) || 0;
+        if (this._isReadingModeDocument?.(active?.document)) {
+          const split = this._readerSplitForWindow(reader, active);
+          const stats = internalReader._state?.[
+            split?.primary ? 'primaryViewStats' : 'secondaryViewStats'];
+          const pageIndex = Number(stats?.pageIndex);
+          if (Number.isInteger(pageIndex) && pageIndex >= 0) currentPage = pageIndex;
+        }
 
         if (direction > 0) {
           targetIdx = annotations.findIndex(a => getSortPage(a) >= currentPage);
@@ -6192,10 +6464,15 @@ Object.assign(ZoteroVim, {
 
       const readerWin = reader._iframeWindow;
       const Cu = Components.utils;
+      const split = this._readerSplitForWindow(reader, pdfWin);
       const pane = [internalReader._primaryView, internalReader._secondaryView]
-        .find(view => view && view._iframeWindow === pdfWin);
+        .find(view => view && view._iframeWindow === pdfWin)
+        || (split && this._isReaderSdtWindow(reader, pdfWin) ? split.view : null);
       if (pane && internalReader._lastView !== pane) {
-        internalReader.focusView?.(pane === internalReader._primaryView);
+        internalReader.focusView?.(split ? split.primary
+          : pane === internalReader._primaryView);
+      } else if (split && this._isReaderSdtWindow(reader, pdfWin)) {
+        internalReader.focusView?.(split.primary);
       }
 
       // setSelectedAnnotations: scrolls sidebar + shows selection box in PDF +
@@ -7490,6 +7767,15 @@ Object.assign(ZoteroVim, {
       const doc = pdfWin.document;
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
       if (!endpoints) { this._showStatus(state, '✗ no selection', 2000); return; }
+      if (this._isReadingModeDocument?.(doc)) {
+        const text = this._normalizeReaderSelectionText(
+          this._reflowParagraphText(pdfWin, endpoints.focus));
+        if (!text) { this._showStatus(state, '✗ no text', 2000); return; }
+        Components.classes['@mozilla.org/widget/clipboardhelper;1']
+          .getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+        this._showStatus(state, '✓ copied paragraph (' + text.length + ' chars)', 1500);
+        return;
+      }
       const keys = this._readingOrderKeys(doc, state);
       const paragraph = this._readerParagraphAt(keys, endpoints.focus);
       if (!paragraph) { this._showStatus(state, '✗ no text', 2000); return; }

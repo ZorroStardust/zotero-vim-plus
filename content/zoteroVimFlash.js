@@ -137,10 +137,17 @@ Object.assign(ZoteroVim, {
     try {
       const reader = state.reader;
       const internal = reader?._internalReader;
-      return !ui.pdfWin.closed && !ui.win?.closed && ui.pdfWin.document === ui.doc
-        && ui.view._iframeWindow === ui.pdfWin
-        && [internal?._primaryView, internal?._secondaryView].includes(ui.view)
-        && ui.tabID === ui.win?.Zotero_Tabs?.selectedID && ui.panel.isConnected;
+      if (!ui.pdfWin || ui.pdfWin.closed || ui.win?.closed
+          || ui.pdfWin.document !== ui.doc || ui.view?._iframeWindow !== ui.pdfWin
+          || ui.tabID !== ui.win?.Zotero_Tabs?.selectedID || !ui.panel?.isConnected) {
+        return false;
+      }
+      if (ui.readingMode) {
+        const split = this._readerSplitForWindow(reader, ui.pdfWin);
+        return !!split && split.view?._iframeWindow === ui.pdfWin
+          && !!this._isReadingModeDocument?.(ui.doc);
+      }
+      return [internal?._primaryView, internal?._secondaryView].includes(ui.view);
     } catch (_) { return false; }
   },
 
@@ -210,9 +217,12 @@ Object.assign(ZoteroVim, {
     if (!this.isModeEnabled(mode)) return;
     const reader = state.reader;
     const internal = reader?._internalReader;
-    const view = [internal?._primaryView, internal?._secondaryView]
-      .find(candidate => candidate?._iframeWindow === pdfWin);
-    if (!view || !pdfWin.PDFViewerApplication?.pdfViewer) {
+    const readingMode = !!this._isReadingModeDocument?.(pdfWin?.document);
+    const split = readingMode ? this._readerSplitForWindow(reader, pdfWin) : null;
+    const view = readingMode ? split?.view
+      : [internal?._primaryView, internal?._secondaryView]
+        .find(candidate => candidate?._iframeWindow === pdfWin);
+    if (!view || (!readingMode && !pdfWin.PDFViewerApplication?.pdfViewer)) {
       this._showStatus(state, this._isZhLocale() ? 'Flash 需要 PDF 文字层' : 'Flash needs a PDF text layer');
       return;
     }
@@ -247,7 +257,7 @@ Object.assign(ZoteroVim, {
     const endpoints = extending ? this._readerVisualEndpoints(state, pdfWin) : null;
     const visualAnchor = endpoints?.wordAnchor
       || (endpoints && { start: endpoints.anchor, end: endpoints.anchor });
-    const ui = { pdfWin, win, doc, view, mode, zh, panel, input, status,
+    const ui = { pdfWin, win, doc, view, mode, zh, panel, input, status, readingMode,
       tabID: win?.Zotero_Tabs?.selectedID, visualAnchor, ordered,
       badges: [], label: '', composing: false,
       selection: ordered ? { anchor: ordered.anchor.node, anchorOffset: ordered.anchor.offset,
@@ -315,7 +325,9 @@ Object.assign(ZoteroVim, {
     const { pdfWin, doc, input, status, zh } = ui;
     const viewport = this._flashViewport(pdfWin);
     if (!ui.index?.text || !ui.index.starts.find(Boolean)?.node.isConnected) {
-      const { items } = this._readingOrderKeys(doc, state);
+      const items = ui.readingMode
+        ? this._reflowFlashItems(pdfWin)
+        : this._readingOrderKeys(doc, state).items;
       ui.index = this._buildFlashIndex(items.filter(item => this._flashRectVisible(item.rect, viewport)));
     }
     const limit = 48;
@@ -420,6 +432,38 @@ Object.assign(ZoteroVim, {
     }
     try {
       const target = badge.target;
+      if (ui.readingMode) {
+        let anchor = target.start;
+        let focus = target.start;
+        if (mode === 'visual') {
+          const extending = state.mode === 'visual' && original?.start;
+          if (extending) {
+            anchor = original.start;
+            focus = this._reflowComparePointers(anchor, target.start) <= 0
+              ? target.end : target.start;
+          } else {
+            anchor = target.start;
+            focus = target.end;
+          }
+        }
+        this._closeReaderFlash(state, false);
+        pdfWin.focus();
+        state.activePdfWin = pdfWin;
+        state.visualPreferredX = null;
+        state.cursorPreferredX = null;
+        if (mode === 'visual') {
+          this._setMode(state, 'visual');
+          this._reflowApplyReaderVisualSelection(state, pdfWin, anchor, focus,
+            { updatePreferredX: false });
+        } else {
+          this._setMode(state, 'cursor');
+          this._reflowSetCaret(pdfWin, anchor);
+          state.visualCursor = { textNode: anchor.node, offset: anchor.offset };
+          state.selectionParams = null;
+          this._updateVisualCursor(state, pdfWin);
+        }
+        return;
+      }
       const keys = this._readingOrderKeys(ui.doc, state);
       const admitted = original && (!state._readerBodyText
         || [original.start, original.end].every(point => keys.byNode.has(point.node)));

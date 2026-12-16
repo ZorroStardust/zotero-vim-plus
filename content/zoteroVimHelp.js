@@ -73,6 +73,7 @@ Object.assign(ZoteroVim, {
       '', '', ' split', '分栏'],
     ['toggleReaderSpread toggleReaderSpreadParity', 'single/two-page|odd/even pairing', '单／双页|奇／偶配对',
       'Toggle ', '切换：'],
+    ['toggleReadingMode', 'Reading Mode', '阅读模式', 'Toggle ', '切换：'],
     ['mainColoredTag1 mainColoredTag2 mainColoredTag3 mainColoredTag4 mainColoredTag5 '
       + 'mainColoredTag6 mainColoredTag7 mainColoredTag8 mainColoredTag9 mainColoredTagClear',
       'tag 1|tag 2|tag 3|tag 4|tag 5|tag 6|tag 7|tag 8|tag 9|clear all',
@@ -355,6 +356,9 @@ Object.assign(ZoteroVim, {
           if (typeof owner.reader[method] === 'function'
               || typeof owner.reader._internalReader?.[method] === 'function') actions.push(action);
         }
+      }
+      if (typeof owner.reader?._internalReader?._setReadingMode === 'function') {
+        actions.push('toggleReadingMode');
       }
       if (typeof owner.reader?._internalReader?.setSelectedAnnotations === 'function') {
         actions.push('prevAnnotation', 'nextAnnotation');

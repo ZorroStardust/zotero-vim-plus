@@ -89,5 +89,10 @@ and hints, use [Vim Plus settings](shortcuts.md#run-commands-and-open-settings-f
 Click inside an EPUB, web snapshot, or Zotero 10 PDF Reading Mode to scroll
 with `j` / `k`. Use `/` and `n` / `N` to search, `gg` / `G` to go to the
 beginning or end (first or last page in PDF Reading Mode), or marks to return
-to a position. The keyboard text-selection and annotation workflows in this
-guide apply to PDFs; Visual and Cursor mode are unavailable in PDF Reading Mode.
+to a position. In PDF Reading Mode, press `Space r r` in Normal mode to toggle
+the native reflow view for the focused split. Visual and Cursor mode, copy and
+translate, text annotations, the outline picker/explorer (`Space f h`, `Space e`),
+the caption picker (`Space f g`), Flash hints, and figure/table/bookmark/heading
+jumps (`[f` / `]f`, `[t` / `]t`, `[m` / `]m`, `[s` / `]s`) also work in PDF
+Reading Mode. Keyboard text selection and annotation workflows are not
+available in EPUBs or snapshots.

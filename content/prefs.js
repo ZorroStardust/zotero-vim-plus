@@ -127,6 +127,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal: |":   "toggleReaderSplitVertical",
   "normal: s":   "toggleReaderSpread",
   "normal: S":   "toggleReaderSpreadParity",
+  "normal: rr":  "toggleReadingMode",
   "normal: rt":  "openReaderThemePicker",
   "normal: rn":  "toggleReaderNotesSidebar",
   "normal: bj":  "mainTabPick",
@@ -944,6 +945,7 @@ function _zvLoadBindings() {
     const saved = JSON.parse(_zvGet("bindings", "") || "{}");
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
       if (typeof saved["normal: r"] === "string" && saved["normal: r"]) {
+        delete bindings["normal: rr"];
         delete bindings["normal: rt"];
         delete bindings["normal: rn"];
       }

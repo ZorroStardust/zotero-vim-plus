@@ -128,6 +128,7 @@ var ZoteroVim = {
     'normal: |':   'toggleReaderSplitVertical',
     'normal: s':   'toggleReaderSpread',
     'normal: S':   'toggleReaderSpreadParity',
+    'normal: rr':  'toggleReadingMode',
     'normal: rt':  'openReaderThemePicker',
     'normal: rn':  'toggleReaderNotesSidebar',
     'normal: ff':  'mainFuzzyAll',
@@ -421,6 +422,7 @@ var ZoteroVim = {
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         // Keep an existing custom Space r action immediately executable.
         if (typeof saved['normal: r'] === 'string' && saved['normal: r']) {
+          delete bindings['normal: rr'];
           delete bindings['normal: rt'];
           delete bindings['normal: rn'];
         }
@@ -909,6 +911,7 @@ var ZoteroVim = {
     }
 
     state.cleanup = () => {
+      this._clearReflowJumpCue?.(state);
       this._clearReaderThemePicker(state);
       this._closeShortcutHelp?.(state, false);
       this._closeReaderFlash?.(state, false);
@@ -962,17 +965,26 @@ var ZoteroVim = {
    * creates an SDT overlay above the hidden base PDF view; _getActiveView()
    * reports the overlay, while older Zotero versions only have the base view.
    */
+  _readerReadingModeEnabled(reader, primary) {
+    return !!reader?._internalReader?._state?.[
+      primary ? 'primaryReadingModeEnabled' : 'secondaryReadingModeEnabled'];
+  },
+
   _readerSplitView(reader, primary) {
     const ir = reader?._internalReader;
     if (!ir) return null;
+    const sdt = primary ? ir._primarySDTView : ir._secondarySDTView;
+    if (sdt) return sdt;
+    // Do not fall back to the hidden PDF view while Reading Mode is enabled
+    // but its overlay has not finished initializing (or is being torn down).
+    if (this._readerReadingModeEnabled(reader, primary)) return null;
     try {
       if (typeof ir._getActiveView === 'function') {
         const view = ir._getActiveView(primary);
         if (view) return view;
       }
     } catch (_) {}
-    return (primary ? ir._primarySDTView : ir._secondarySDTView)
-      || (primary ? ir._primaryView : ir._secondaryView);
+    return primary ? ir._primaryView : ir._secondaryView;
   },
 
   /** Active view objects and iframe windows for both reader splits. */
@@ -1018,7 +1030,9 @@ var ZoteroVim = {
       const active = this._readerSplitView(reader, primary);
       const base = primary ? ir?._primaryView : ir?._secondaryView;
       if (active?._iframeWindow === win) return { primary, view: active };
-      if (base?._iframeWindow === win) return { primary, view: active || base };
+      if (base?._iframeWindow === win && !this._readerReadingModeEnabled(reader, primary)) {
+        return { primary, view: active || base };
+      }
     }
     return null;
   },
@@ -1033,13 +1047,16 @@ var ZoteroVim = {
   _activeReaderPdfWin(reader, fallback = null) {
     const focusedWin = Services.focus?.focusedWindow;
     const ir = reader?._internalReader;
+    const primaryMode = this._readerReadingModeEnabled(reader, true);
+    const secondaryMode = this._readerReadingModeEnabled(reader, false);
     const primaryWin = this._readerSplitView(reader, true)?._iframeWindow
-      || ir?._primaryView?._iframeWindow || fallback;
+      || (!primaryMode ? ir?._primaryView?._iframeWindow : null)
+      || (!primaryMode ? fallback : null);
     const secondaryWin = this._readerSplitView(reader, false)?._iframeWindow
-      || ir?._secondaryView?._iframeWindow;
+      || (!secondaryMode ? ir?._secondaryView?._iframeWindow : null);
     if (secondaryWin && focusedWin === secondaryWin) return secondaryWin;
     if (primaryWin && focusedWin === primaryWin) return primaryWin;
-    return primaryWin || secondaryWin || fallback;
+    return primaryWin || secondaryWin || (!primaryMode && !secondaryMode ? fallback : null);
   },
 
   /**
@@ -1119,7 +1136,9 @@ var ZoteroVim = {
     }
 
     let wantedWins = this._readerActiveWindows(reader);
-    if (!wantedWins.length) {
+    const readingModeTransition = this._readerReadingModeEnabled(reader, true)
+      || this._readerReadingModeEnabled(reader, false);
+    if (!wantedWins.length && !readingModeTransition) {
       const primaryWin = reader?._internalReader?._primaryView?._iframeWindow;
       const secondaryWin = reader?._internalReader?._secondaryView?._iframeWindow;
       wantedWins = [primaryWin, secondaryWin].filter(Boolean);
@@ -2981,22 +3000,10 @@ var ZoteroVim = {
           break;
 
         case 'enterVisual':
-          if (!this.isModeEnabled('visual')) break;
-          if (this._isReaderSdtWindow(reader, pdfWin)) {
-            this._showStatus(state, this._isZhLocale()
-              ? '✗ 可视模式仅支持 PDF' : '✗ Visual mode is only available in PDFs', 1500);
-            break;
-          }
-          this._enterVisualMode(state, pdfWin);
+          if (this.isModeEnabled('visual')) this._enterVisualMode(state, pdfWin);
           break;
         case 'enterCursor':
-          if (!this.isModeEnabled('cursor')) break;
-          if (this._isReaderSdtWindow(reader, pdfWin)) {
-            this._showStatus(state, this._isZhLocale()
-              ? '✗ 光标模式仅支持 PDF' : '✗ Cursor mode is only available in PDFs', 1500);
-            break;
-          }
-          this._enterCursorMode(state, pdfWin);
+          if (this.isModeEnabled('cursor')) this._enterCursorMode(state, pdfWin);
           break;
         case 'flashCursor':
         case 'flashVisual': {
@@ -3104,6 +3111,10 @@ var ZoteroVim = {
           this._setReaderSpreadMode(state, reader, pdfWin, 'toggle'); break;
         case 'toggleReaderSpreadParity':
           this._setReaderSpreadMode(state, reader, pdfWin, 'parity'); break;
+        case 'toggleReadingMode':
+          this._toggleReaderReadingMode(state, reader, pdfWin)
+            .catch(e => Zotero.debug('[ZoteroVim] toggleReadingMode error: ' + e));
+          break;
         case 'setReaderSinglePage':
           this._setReaderSpreadMode(state, reader, pdfWin, 0); break;
         case 'setReaderOddSpread':

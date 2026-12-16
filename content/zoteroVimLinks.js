@@ -528,31 +528,30 @@ Object.assign(ZoteroVim, {
     }
     positioned.sort((a, b) => a.rects[0].top - b.rects[0].top || a.rects[0].left - b.rects[0].left);
     const labels = this._flashLabels(positioned.length, new Set());
+    // Keep the three categories distinct even on themes with a green accent.
+    const link = { background: '#f3ce8b', color: '#482d09', borderColor: '#aa7934' };
+    const citation = { background: '#afd6c9', color: '#10382f', borderColor: '#568579' };
+    const annotation = { background: '#b6cdef', color: '#162f54', borderColor: '#627fa9' };
     for (const [i, item] of positioned.entries()) {
       const rect = item.rects[0];
       const badge = this._createHintBadge(ui.doc, labels[i], null, 0, rect);
       badge.target = item.target;
       badge.el.setAttribute('data-zv-link-hint', '');
+      let palette = link;
       if (item.target.annotationKey) {
         badge.el.setAttribute('data-zv-annotation-hint', '');
-        badge.el.style.background = 'var(--zv-theme-accent, #2563eb)';
-        badge.el.style.color = 'var(--zv-theme-surface, #fff)';
-        badge.el.style.borderColor = 'var(--zv-theme-border, #1d4ed8)';
-        badge.prefixEl.style.color = 'var(--zv-theme-control, #bfdbfe)';
+        palette = annotation;
       } else if (this._readerLinkHasPreview(item.target)) {
-        if (item.target.references || item.target.citationLabel) {
-          badge.el.style.background = '#64e6ad';
-          badge.el.style.color = '#092b20';
-          badge.el.style.borderColor = '#14734f';
-          badge.prefixEl.style.color = '#22614b';
-        }
+        if (item.target.references || item.target.citationLabel) palette = citation;
         badge.restEl.textContent += ' ›';
       }
+      Object.assign(badge.el.style, palette);
+      badge.prefixEl.style.color = palette.color;
       ui.badges.push(badge);
     }
     this._layoutHintBadges(ui.doc, ui.badges, false);
-    this._showStatus(state, zh ? '输入标签（绿色：引文 · 蓝色：标注） · Esc 取消'
-      : 'Type a label (green: citation · blue: annotation) · Esc cancels');
+    this._showStatus(state, zh ? '输入标签（青绿：引文 · 蓝：标注 · 金：链接） · Esc 取消'
+      : 'Type a label (teal: citation · blue: annotation · gold: link) · Esc cancels');
     ui.statusTimer = state._statusTimer;
   },
 

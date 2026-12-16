@@ -939,7 +939,7 @@ check('Reading Mode f distinguishes citations, URLs and annotations and confirms
   const ui = f.state._readerLinkHints;
   assert.equal(ui.badges.length, 3);
   const [citation, external, annotation] = ui.badges;
-  assert.equal(citation.el.style.background, '#64e6ad');
+  assert.equal(citation.el.style.background, '#afd6c9');
   assert.notEqual(external.el.style.background, citation.el.style.background);
   assert.equal(annotation.target.annotationKey, 'NOTE');
   const press = key => z._onKeyDown({ key, preventDefault() {}, stopImmediatePropagation() {} },

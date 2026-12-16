@@ -197,12 +197,16 @@ check('Visual z pairs highlight and underline keys in the reader hint popup', ()
   assert.equal(el.ownerDocument, f.outer.document);
   assert.match(el.style.cssText, /right:14px;bottom:42px/);
   assert.equal(el.firstChild.textContent, '标注  z');
-  assert.deepEqual(Array.from(rows, row => row.key), ['a', 'b/B', 'g/G', 'm/M',
-    'o/O', 'p/P', 'r/R', 's/S', 'y/Y']);
+  assert.deepEqual(Array.from(rows, row => row.key), ['a', 'b/B', 'g/G', 'm/M', 'n',
+    'o/O', 'p/P', 'r/R', 's/S', 'v', 'x', 'X', 'y/Y']);
   assert.match(text(el), /高亮 \/ 下划线/);
-  assert.deepEqual(Array.from(rows.slice(1), row => row.style.color).sort(),
+  assert.deepEqual(Array.from(rows.filter(row => row.style), row => row.style.color).sort(),
     Object.values(f.z.COLORS).sort());
-  const yellow = el.children[1].children.at(-1).children[0];
+  const [colours, actions] = el.children[1].children;
+  assert.equal(colours.children.length, 16);
+  assert.deepEqual(actions.children.filter(c => c.tagName === 'KBD').map(text),
+    ['a', 'n', 'v', 'x', 'X']);
+  const yellow = colours.children.at(-1).children[0];
   assert.match(yellow.style.cssText, /background:#ffd400/);
   f.advance(1500);
   f.pdfKey('Shift');
@@ -255,7 +259,7 @@ check('Normal z offers lowercase recolours for text annotations and pairs for ma
   const keys = () => Array.from(f.state._spacekeys.rows, row => row.key);
   const base = keys();
   assert.deepEqual(base,
-    ['b/B', 'g/G', 'm/M', 'o/O', 'p/P', 'r/R', 's/S', 'y/Y']);
+    ['b/B', 'g/G', 'm/M', 'n', 'o/O', 'p/P', 'r/R', 's/S', 'v', 'x', 'X', 'y/Y']);
   f.pdfKey('Escape');
   selected = { key: 'MARKUP', annotationType: 'highlight' };
   f.pdfKey('z'); f.advance(200);
@@ -266,8 +270,8 @@ check('Normal z offers lowercase recolours for text annotations and pairs for ma
   assert.deepEqual(f.actions, []);
 
   f.pdfKey('z'); f.advance(200);
-  assert.deepEqual(keys(), ['b', 'g', 'k', 'm', 'o', 'p', 'r', 's', 'y']);
-  assert(f.state._spacekeys.rows.every(row => row.style.type === 'recolor'));
+  assert.deepEqual(keys(), ['b', 'e', 'g', 'k', 'm', 'n', 'o', 'p', 'r', 's', 'v', 'x', 'X', 'y']);
+  assert(f.state._spacekeys.rows.filter(row => row.style).every(row => row.style.type === 'recolor'));
   assert.match(text(f.state._spacekeys.el), /改色/);
   f.pdfKey('Escape');
   selected = { key: 'MARKUP', annotationType: 'underline' };

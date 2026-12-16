@@ -82,6 +82,11 @@ var ZoteroVim = {
     'normal:dd':      'deleteAnnotation',
     'normal:y':       'yankAnnotation',
     'normal:yy':      'yankAnnotationComment',
+    'normal:zn':      'placeNote',
+    'normal:zx':      'placeText',
+    'normal:zX':      'composeText',
+    'normal:zv':      'placeArea',
+    'normal:ze':      'adjustAnnotation',
     'normal:zk':      'recolorBlack',
     'normal:zy':      'highlightYellow',
     'normal:zY':      'underlineYellow',
@@ -177,6 +182,10 @@ var ZoteroVim = {
     'visual:zO':      'underlineOrange',
     'visual:zs':      'highlightGray',
     'visual:zS':      'underlineGray',
+    'visual:zn':      'placeNote',
+    'visual:zx':      'placeText',
+    'visual:zX':      'composeText',
+    'visual:zv':      'placeArea',
     'visual:za':      'addNote',
     'visual:i':       'addNote',
     'visual:y':       'copySelection',
@@ -914,6 +923,7 @@ var ZoteroVim = {
       this._clearReflowJumpCue?.(state);
       this._clearReaderThemePicker(state);
       this._closeShortcutHelp?.(state, false);
+      this._closePlacement?.(state);
       this._closeReaderFlash?.(state, false);
       this._closeReaderLinkHints?.(state);
       this._clearOrderedReaderVisual?.(state);
@@ -1128,6 +1138,7 @@ var ZoteroVim = {
     this._syncShortcutHelp?.(state);
     this._syncReaderThemePicker(state);
     this._syncSpacekeysContext(state);
+    if (state._placement && !this._placementCurrent(state._placement)) this._closePlacement(state);
     if (state._readerFlash && !this._readerFlashCurrent(state)) {
       this._closeReaderFlash(state, false);
     }
@@ -1209,6 +1220,9 @@ var ZoteroVim = {
           }
         },
         pointerdown: event => {
+          if (state._placement && !state._placement.panel.contains(event.target)) {
+            this._closePlacement(state);
+          }
           this._closeReaderLinkHints?.(state);
           if (event.button === 0) state._readerJumpRequest = null;
           if (event.button === 0 && !state._readerFlash && !state._translationPopup
@@ -1232,6 +1246,7 @@ var ZoteroVim = {
         },
         scroll: () => {
           this._closeReaderLinkHints?.(state, viewWin);
+          this._refreshPlacement?.(state, viewWin);
           this._refreshReaderFlash?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
@@ -1243,6 +1258,7 @@ var ZoteroVim = {
         },
         resize: () => {
           this._closeReaderLinkHints?.(state, viewWin);
+          this._refreshPlacement?.(state, viewWin);
           this._refreshReaderFlash?.(state, viewWin);
           if (state.hintMode) {
             this._repositionHintBadges(state, viewWin);
@@ -1413,6 +1429,7 @@ var ZoteroVim = {
             if (zv._shortcutHelpForWindow?.(reader._window
                 || reader._iframe?.ownerDocument?.defaultView)) return true;
             if (state._translationPopup?.pdfWin === view._iframeWindow
+                || state._placement?.pdfWin === view._iframeWindow
                 || state._readerFlash?.pdfWin === view._iframeWindow
                 || state._readerLinkHints?.pdfWin === view._iframeWindow) return true;
             if (state._outlinePicker?.pdfWin === view._iframeWindow
@@ -1556,8 +1573,13 @@ var ZoteroVim = {
       const rest = binding.slice(prefix.length);
       if (!rest) continue;
       const style = palette ? this._annotationStyleForAction(action) : null;
-      if (palette && modePrefix === 'normal:') {
-        if (!style || (action === 'recolorBlack' && !textAnnotation)) continue;
+      if (palette && modePrefix === 'normal:' && !style) {
+        if (!['placeNote', 'placeText', 'composeText', 'placeArea', 'adjustAnnotation']
+          .includes(action)) continue;
+        if (action === 'adjustAnnotation'
+            && !['note', 'text', 'image'].includes(annotation?.annotationType)) continue;
+      } else if (palette && modePrefix === 'normal:') {
+        if (action === 'recolorBlack' && !textAnnotation) continue;
         if (textAnnotation && (style.type === 'underline' || !/^[a-z]$/.test(rest))) continue;
         if (textAnnotation) style.type = 'recolor';
       }
@@ -1754,10 +1776,25 @@ var ZoteroVim = {
       else if (this._isReaderHintPrefix('normal:', ui.buffer)) title = zh ? '跳转' : 'Jump';
       header.textContent = title + '  ' + ui.buffer.replace(/ /g, '␣');
       ui.el.appendChild(header);
-      const grid = h('div');
-      grid.style.cssText = 'display:grid;grid-template-columns:max-content minmax(0,1fr);'
-        + 'gap:2px 18px;max-width:360px;';
+      const split = ui.buffer.startsWith('z') && ui.rows.some(row => row.style)
+        && ui.rows.some(row => !row.style);
+      const columns = split ? h('div') : ui.el;
+      if (split) {
+        columns.style.cssText = 'display:flex;align-items:flex-start;gap:10px 20px;flex-wrap:wrap;';
+        ui.el.appendChild(columns);
+      }
+      const makeGrid = () => {
+        const grid = h('div');
+        grid.style.cssText = 'display:grid;grid-template-columns:max-content minmax(0,1fr);'
+          + 'gap:2px 14px;max-width:360px;';
+        columns.appendChild(grid);
+        return grid;
+      };
+      const colours = makeGrid();
+      const actions = split ? makeGrid() : colours;
+      if (split) actions.style.cssText += 'border-left:1px solid #8885;padding-left:16px;';
       for (const row of ui.rows) {
+        const grid = row.style ? colours : actions;
         const key = h('kbd');
         key.style.cssText = 'font:bold 12px/1.6 monospace;color:var(--zv-theme-hint-text, #f9e2af);';
         key.textContent = row.key === ' ' ? 'Space' : row.key;
@@ -1780,7 +1817,6 @@ var ZoteroVim = {
         }
         grid.appendChild(label);
       }
-      ui.el.appendChild(grid);
       const footer = h('div');
       footer.style.cssText = 'color:var(--zv-theme-muted, #a6adc8);font-size:11px;margin-top:6px;';
       footer.textContent = zh
@@ -1898,6 +1934,7 @@ var ZoteroVim = {
   _setMode(state, mode) {
     this._hideSpacekeys(state);
     if (mode !== state.mode) {
+      this._closePlacement?.(state);
       this._closeReaderFlash?.(state, false);
       this._closeReaderLinkHints?.(state);
     }
@@ -2191,6 +2228,10 @@ var ZoteroVim = {
     const help = this._shortcutHelpForWindow?.(reader?._window
       || reader?._iframe?.ownerDocument?.defaultView);
     if (help) { this._onShortcutHelpKeyDown(event, help); return; }
+    if (state._placement) {
+      if (state._placement.pdfWin === pdfWin) return this._placementKey(event, state);
+      this._closePlacement(state);
+    }
     if (state._readerFlash) {
       if (state._readerFlash.pdfWin === pdfWin) {
         if (this._readerFlashCurrent(state)) this._onReaderFlashKeyDown(event, state);
@@ -2690,6 +2731,7 @@ var ZoteroVim = {
     if (keyStr === 'escape' && (state.keyBuffer?.startsWith(' ')
         || this._isReaderHintPrefix(state.mode + ':', state.keyBuffer))) return true;
     if (state._outlinePicker && (!pdfWin || state._outlinePicker.pdfWin === pdfWin)) return true;
+    if (state._placement && (!pdfWin || state._placement.pdfWin === pdfWin)) return true;
     if (state._readerFlash && (!pdfWin || state._readerFlash.pdfWin === pdfWin)) return true;
     if (this._readerThemePickerOwnsKey(state, keyStr)) return true;
     if (this._readerLinkHintOwnsKey?.(state, keyStr, pdfWin)) return true;
@@ -3066,6 +3108,12 @@ var ZoteroVim = {
           this._selectVisualTextObject(state, pdfWin, '{');
           break;
 
+        case 'placeNote':
+        case 'placeText':
+        case 'composeText':
+        case 'placeArea':
+        case 'adjustAnnotation':
+          return this._startPlacement(state, reader, pdfWin, action);
         case 'addNote':
           return this._annotateSelection(state, reader, pdfWin, 'highlight',
             this.getDefaultHighlightColor(), { focusComment: true });

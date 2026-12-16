@@ -89,6 +89,8 @@ Object.assign(ZoteroVim, {
     ['reader', 'normal', 'dM', 'Delete all position marks', '删除所有位置标记'],
     ['reader', 'normal', '{count}{motion}', 'Repeat a motion; e.g. 3j, 5G, 2Ctrl+o',
       '重复移动或指定页码，例如 3j、5G、2Ctrl+o'],
+    ['reader', 'visual', '{count}{motion}', 'Repeat a selection motion; e.g. 3j, 2w',
+      '按次数重复选择移动，例如 3j、2w'],
     ['reader', 'cursor', '{count}{motion}', 'Repeat a caret motion or character find',
       '按次数重复光标移动或字符查找'],
     ['reader', 'cursor', 'Esc', 'Cancel a pending character find', '取消等待中的字符查找'],

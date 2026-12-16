@@ -1852,7 +1852,7 @@ var ZoteroVim = {
       return;
     }
     state.indicatorEl.style.display = 'block';
-    const prefix = (state.countBuffer && mode === 'normal') ? state.countBuffer : '';
+    const prefix = (state.countBuffer && mode !== 'insert') ? state.countBuffer : '';
     const body = state._readerBodyText && (mode === 'visual' || mode === 'cursor')
       ? (this._isZhLocale() ? ' · ' : ' ')
         + this._uiText('zv.ui.body', this._isZhLocale() ? '正文' : 'BODY') : '';
@@ -2265,11 +2265,11 @@ var ZoteroVim = {
       }
     }
 
-    // Accumulate a count prefix (1–9 to start, 0 to extend) in normal mode.
-    // Skipped while a prefix key is pending (e.g. mark chords "m1" / "`1")
-    // so digits can act as mark characters there.
-    if ((state.mode === 'normal' || state.mode === 'cursor') && !state.keyBuffer
-        && /^\d$/.test(keyStr)) {
+    // Accumulate a count prefix (1–9 to start, 0 to extend) in normal, cursor
+    // and visual modes.  Skipped while a prefix key is pending (e.g. mark
+    // chords "m1" / "`1") so digits can act as mark characters there.
+    if ((state.mode === 'normal' || state.mode === 'cursor' || state.mode === 'visual')
+        && !state.keyBuffer && /^\d$/.test(keyStr)) {
       if (keyStr !== '0' || state.countBuffer) {
         state.countBuffer = (state.countBuffer || '') + keyStr;
         event.preventDefault();
@@ -2891,18 +2891,18 @@ var ZoteroVim = {
 
       // Visual selection via caretPositionFromPoint (j/k)
       // and Selection.modify() for character/word/paragraph.
-        case 'extendDown':              this._extendByLine(state, pdfWin, +1);  break;
-        case 'extendUp':                this._extendByLine(state, pdfWin, -1);  break;
-        case 'extendRight':             this._extendByChar(state, pdfWin, +1);               break;
-        case 'extendLeft':              this._extendByChar(state, pdfWin, -1);               break;
-        case 'extendWordForward':        this._extendByWord(state, pdfWin, 'forward', count || 1);   break;
-        case 'extendWordBackward':       this._extendByWord(state, pdfWin, 'backward', count || 1);  break;
+        case 'extendDown':              this._extendByLine(state, pdfWin, +1, n);          break;
+        case 'extendUp':                this._extendByLine(state, pdfWin, -1, n);          break;
+        case 'extendRight':             this._extendByChar(state, pdfWin, +1, n);          break;
+        case 'extendLeft':              this._extendByChar(state, pdfWin, -1, n);          break;
+        case 'extendWordForward':        this._extendByWord(state, pdfWin, 'forward', n);   break;
+        case 'extendWordBackward':       this._extendByWord(state, pdfWin, 'backward', n);  break;
         case 'extendLineStart':          this._extendToLineBoundary(state, pdfWin, false);      break;
         case 'extendLineEnd':            this._extendToLineBoundary(state, pdfWin, true);       break;
-        case 'extendSentenceForward':    this._extendBySentence(state, pdfWin, +1);             break;
-        case 'extendSentenceBackward':   this._extendBySentence(state, pdfWin, -1);             break;
-        case 'extendParagraphForward':   this._extendByParagraph(state, pdfWin, +1);            break;
-        case 'extendParagraphBackward':  this._extendByParagraph(state, pdfWin, -1);            break;
+        case 'extendSentenceForward':    this._extendBySentence(state, pdfWin, +1, n);         break;
+        case 'extendSentenceBackward':   this._extendBySentence(state, pdfWin, -1, n);         break;
+        case 'extendParagraphForward':   this._extendByParagraph(state, pdfWin, +1, n);        break;
+        case 'extendParagraphBackward':  this._extendByParagraph(state, pdfWin, -1, n);        break;
         case 'visualInnerWord':
           this._selectVisualTextObject(state, pdfWin, 'word');
           break;

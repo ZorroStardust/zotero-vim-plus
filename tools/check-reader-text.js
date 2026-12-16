@@ -669,6 +669,120 @@ check('Visual words, lines and character motions project onto the same left-colu
   assert.equal(z._readerSelectedText(state, f.pdfWin), 'one\nLeft');
 });
 
+check('Visual mode accumulates count digits and forwards them to motions', () => {
+  z._nativeEditableFocused = () => false;
+  z._smoothHoldSpecForEvent = () => null;
+  const originalUpdateIndicator = z._updateIndicator;
+  z._updateIndicator = () => {};
+  try {
+    const calls = [];
+    const state = { mode: 'visual', keyBuffer: '', countBuffer: '',
+      executeAction: (action, count) => calls.push([action, count]) };
+    const key = value => {
+      const event = { key: value, preventDefault() { this.prevented = true; },
+        stopImmediatePropagation() { this.stopped = true; } };
+      z._onKeyDown(event, {}, state, {});
+      return event;
+    };
+    assert.equal(key('4').prevented, true);
+    assert.equal(state.countBuffer, '4');
+    assert.deepEqual(calls, []);
+    key('j');
+    assert.deepEqual(calls, [['extendDown', 4]]);
+    assert.equal(state.countBuffer, '');
+    key('1'); key('0');
+    assert.equal(state.countBuffer, '10');
+    key(')');
+    assert.deepEqual(calls.at(-1), ['extendSentenceForward', 10]);
+    key('0');
+    assert.deepEqual(calls.at(-1), ['extendLineStart', 0]);
+  } finally {
+    z._updateIndicator = originalUpdateIndicator;
+  }
+});
+
+check('Mode indicator shows pending counts in Visual and Cursor but not Insert', () => {
+  const originalUpdateIndicator = z._updateIndicator;
+  const originalGetProgressMode = z.getReaderProgressMode;
+  z._updateIndicator = realUpdateIndicator;
+  z.getReaderProgressMode = () => 'off';
+  try {
+    const indicatorEl = { style: {}, textContent: '' };
+    const state = { mode: 'visual', keyBuffer: '', countBuffer: '4', indicatorEl,
+      activePdfWin: null, pdfWin: null };
+    z._updateIndicator(state);
+    assert.equal(indicatorEl.textContent, '-- VISUAL --  4');
+    state.mode = 'cursor';
+    state.countBuffer = '12';
+    z._updateIndicator(state);
+    assert.equal(indicatorEl.textContent, '-- CURSOR --  12');
+    state.mode = 'insert';
+    z._updateIndicator(state);
+    assert.equal(indicatorEl.textContent, '-- INSERT --');
+  } finally {
+    z._updateIndicator = originalUpdateIndicator;
+    z.getReaderProgressMode = originalGetProgressMode;
+  }
+});
+
+check('Visual line and character motions repeat by count', () => {
+  z._updateIndicator = () => {};
+  try {
+    const f = pdfTextFixture();
+    const [, left] = f.addPage(0, 0, f.double);
+    const lineState = f.start(left, 0, 0);
+    z._executeAction('extendDown', {}, lineState, f.pdfWin, 2);
+    assert.equal(lineState._orderedVisual.focus.node.data, 'Left three');
+    z._executeAction('extendUp', {}, lineState, f.pdfWin, 1);
+    assert.equal(lineState._orderedVisual.focus.node.data, 'Left two');
+
+    const g = pdfTextFixture();
+    const [word] = g.addPage(0, 0, [['abcdef', 40, 295, 60]]);
+    const charState = g.start(word, 0, 0);
+    z._executeAction('extendRight', {}, charState, g.pdfWin, 3);
+    assert.equal(z._readerSelectedText(charState, g.pdfWin), 'abc');
+    assert.equal(charState._orderedVisual.focus.offset, 3);
+    z._executeAction('extendLeft', {}, charState, g.pdfWin, 2);
+    assert.equal(z._readerSelectedText(charState, g.pdfWin), 'a');
+    assert.equal(charState._orderedVisual.focus.offset, 1);
+  } finally {
+    z._updateIndicator = realUpdateIndicator;
+  }
+});
+
+check('Visual sentence and paragraph motions repeat by count', () => {
+  const originalUpdateIndicator = z._updateIndicator;
+  z._updateIndicator = () => {};
+  try {
+    const f = pdfTextFixture();
+    const [sentences, next, another] = f.addPage(0, 0, [
+      ['One. Two. Three.', 40, 295, 60],
+      ['Next sentence.', 40, 295, 90],
+      ['Another paragraph.', 40, 295, 140],
+    ]);
+    const forward = f.start(sentences, 0, 0);
+    z._executeAction('extendSentenceForward', {}, forward, f.pdfWin, 2);
+    assert.equal(forward._orderedVisual.focus.node, sentences);
+    assert.equal(forward._orderedVisual.focus.offset, 10);
+
+    const backward = f.start(sentences, 15, 15);
+    z._executeAction('extendSentenceBackward', {}, backward, f.pdfWin, 2);
+    assert.equal(backward._orderedVisual.focus.offset, 5);
+
+    const paragraphs = f.start(sentences, 0, 0);
+    z._executeAction('extendParagraphForward', {}, paragraphs, f.pdfWin, 2);
+    assert.equal(paragraphs._orderedVisual.focus.node, next);
+    assert.equal(paragraphs._orderedVisual.focus.offset, next.length);
+
+    const paragraphsBack = f.start(another, 0, 0);
+    z._executeAction('extendParagraphBackward', {}, paragraphsBack, f.pdfWin, 2);
+    assert.equal(paragraphsBack._orderedVisual.focus.node, sentences);
+    assert.equal(paragraphsBack._orderedVisual.focus.offset, 0);
+  } finally {
+    z._updateIndicator = originalUpdateIndicator;
+  }
+});
+
 check('Flash previews and restores both ranges of an interleaved Visual selection', () => {
   const f = pdfTextFixture();
   const [, left, , next] = f.addPage(0, 0, f.double);

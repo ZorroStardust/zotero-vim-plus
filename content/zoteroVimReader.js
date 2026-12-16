@@ -4708,43 +4708,50 @@ Object.assign(ZoteroVim, {
    * preserves the anchor, so the selection grows/shrinks correctly across
    * multiple j/k presses.
    */
-  _extendByLine(state, pdfWin, direction) {
+  _extendByLine(state, pdfWin, direction, count = 1) {
     try {
       pdfWin.focus();
       const doc = pdfWin.document;
       let endpoints = this._readerVisualEndpoints(state, pdfWin);
       if (!endpoints) return;
-      const { node, offset } = endpoints.focus;
       const keys = this._readingOrderKeys(doc, state);
       if (!endpoints.wordAnchor) {
         endpoints = { ...endpoints,
           wordAnchor: this._readerAnchorToken(keys, endpoints.anchor, endpoints.focus) };
       }
-      const target = this._lineMoveTarget(doc, node, offset, direction, state.visualPreferredX, keys);
-      if (!target?.node || target.stopped) return;
-      let result = { anchor: endpoints.anchor, focus: { node: target.node, offset: target.offset } };
-      let distance = Infinity;
-      for (const token of this._readerLineTokens(target.line.source)) {
-        const choice = this._readerTokenEndpoints(endpoints, token, keys);
-        const x = this._cursorCurrentX(doc, { focusNode: choice.focus.node,
-          focusOffset: choice.focus.offset });
-        if (!Number.isFinite(x)) continue;
-        const gap = Math.abs(x - target.preferredX);
-        if (gap < distance) {
-          distance = gap;
-          result = choice;
+      let moved = false;
+      for (let step = 0; step < Math.max(1, count || 1); step++) {
+        const { node, offset } = endpoints.focus;
+        const target = this._lineMoveTarget(doc, node, offset, direction, state.visualPreferredX, keys);
+        if (!target?.node || target.stopped) break;
+        let result = { anchor: endpoints.anchor, focus: { node: target.node, offset: target.offset } };
+        let distance = Infinity;
+        for (const token of this._readerLineTokens(target.line.source)) {
+          const choice = this._readerTokenEndpoints(endpoints, token, keys);
+          const x = this._cursorCurrentX(doc, { focusNode: choice.focus.node,
+            focusOffset: choice.focus.offset });
+          if (!Number.isFinite(x)) continue;
+          const gap = Math.abs(x - target.preferredX);
+          if (gap < distance) {
+            distance = gap;
+            result = choice;
+          }
         }
+        state.visualPreferredX = target.preferredX;
+        endpoints = { ...endpoints, anchor: result.anchor, focus: result.focus };
+        moved = true;
       }
-      state.visualPreferredX = target.preferredX;
-      this._applyReaderVisualSelection(state, pdfWin, result.anchor, result.focus,
-        { keys, wordAnchor: endpoints.wordAnchor, updatePreferredX: false });
+      if (moved) {
+        this._applyReaderVisualSelection(state, pdfWin, endpoints.anchor, endpoints.focus,
+          { keys, wordAnchor: endpoints.wordAnchor, updatePreferredX: false });
+      }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendByLine error: ' + e);
     }
   },
 
   /** Extend selection left/right by one character (h/l). */
-  _extendByChar(state, pdfWin, direction) {
+  _extendByChar(state, pdfWin, direction, count = 1) {
     try {
       pdfWin.focus();
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
@@ -4753,9 +4760,11 @@ Object.assign(ZoteroVim, {
       const nodes = keys.items.map(it => it.node);
       const idx = this._cursorNodeIndex(nodes, endpoints.focus.node);
       if (idx < 0) return;
-      const off = Math.min(endpoints.focus.offset, nodes[idx].length);
-      const pos = direction > 0 ? this._cursorAdvancePos(nodes, { idx, off })
-        : this._cursorRetreatPos(nodes, { idx, off });
+      let pos = { idx, off: Math.min(endpoints.focus.offset, nodes[idx].length) };
+      for (let step = 0; step < Math.max(1, count || 1); step++) {
+        pos = direction > 0 ? this._cursorAdvancePos(nodes, pos)
+          : this._cursorRetreatPos(nodes, pos);
+      }
       this._applyReaderVisualSelection(state, pdfWin, endpoints.anchor,
         { node: nodes[pos.idx], offset: pos.off }, { keys, wordAnchor: endpoints.wordAnchor });
     } catch (e) {
@@ -4777,23 +4786,44 @@ Object.assign(ZoteroVim, {
     return { items, start, end };
   },
 
-  _extendByParagraph(state, pdfWin, direction) {
+  _extendByParagraph(state, pdfWin, direction, count = 1) {
     try {
       pdfWin.focus();
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
       if (!endpoints) return;
       const keys = this._readingOrderKeys(pdfWin.document, state);
-      let paragraph = this._readerParagraphAt(keys, endpoints.focus);
-      if (!paragraph) return;
-      if (direction < 0 && paragraph.start > 0) {
-        const node = paragraph.items[paragraph.start].node;
-        if (node === endpoints.focus.node && endpoints.focus.offset <= Math.max(0, node.data.search(/\S/))) {
-          paragraph = this._readerParagraphAt(keys, paragraph.items[paragraph.start - 1]);
+      let focus = endpoints.focus;
+      let target = null;
+      for (let step = 0; step < Math.max(1, count || 1); step++) {
+        let paragraph = this._readerParagraphAt(keys, focus);
+        if (!paragraph) break;
+        if (direction > 0) {
+          const last = paragraph.items[paragraph.end];
+          if (last.node === focus.node && focus.offset >= last.node.length
+              && paragraph.end + 1 < paragraph.items.length) {
+            paragraph = this._readerParagraphAt(keys, paragraph.items[paragraph.end + 1]);
+            if (!paragraph) break;
+          }
+        } else if (paragraph.start > 0) {
+          const first = paragraph.items[paragraph.start];
+          const startOffset = Math.max(0, first.node.data.search(/\S/));
+          if (first.node === focus.node && focus.offset <= startOffset) {
+            paragraph = this._readerParagraphAt(keys, paragraph.items[paragraph.start - 1]);
+            if (!paragraph) break;
+          }
         }
+        const node = paragraph.items[direction > 0 ? paragraph.end : paragraph.start].node;
+        const offset = direction > 0 ? node.length : Math.max(0, node.data.search(/\S/));
+        if (node === focus.node && offset === focus.offset) {
+          if (!target) target = { node, offset };
+          break;
+        }
+        target = { node, offset };
+        focus = target;
       }
-      const node = paragraph.items[direction > 0 ? paragraph.end : paragraph.start].node;
-      const offset = direction > 0 ? node.length : Math.max(0, node.data.search(/\S/));
-      this._setVisualSelectionFromAnchor(state, pdfWin, node, offset, { keys });
+      if (target) {
+        this._setVisualSelectionFromAnchor(state, pdfWin, target.node, target.offset, { keys });
+      }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _extendByParagraph error: ' + e);
     }
@@ -4810,7 +4840,7 @@ Object.assign(ZoteroVim, {
    * doc.querySelector('.textLayer') only returns the FIRST page's layer and
    * will miss nodes on page 2+.
    */
-  _extendBySentence(state, pdfWin, direction) {
+  _extendBySentence(state, pdfWin, direction, count = 1) {
     try {
       pdfWin.focus();
       const doc = pdfWin.document;
@@ -4831,89 +4861,102 @@ Object.assign(ZoteroVim, {
         return;
       }
 
-      const focusNode   = endpoints.focus.node;
-      const focusOffset = endpoints.focus.offset;
-
-      // Find focusNode in our sorted list.
-      let focusIdx = textNodes.indexOf(focusNode.nodeType === 3 ? focusNode : null);
-      if (focusIdx < 0) {
-        // focusNode might be an element wrapper — find the text node inside it.
-        for (let i = 0; i < textNodes.length; i++) {
-          if (textNodes[i].parentElement === focusNode ||
-              focusNode?.contains?.(textNodes[i])) {
-            focusIdx = i; break;
-          }
-        }
-      }
-      if (focusIdx < 0) {
-        Zotero.debug('[ZoteroVim] _extendBySentence: focusNode not in textNodes ' +
-                     '(type=' + focusNode?.nodeType + ' data="' +
-                     (focusNode?.data || focusNode?.textContent || '').slice(0, 20) + '")');
-        return;
-      }
-
       // Sentence-end: [.!?] + optional closing chars + whitespace OR end of node.
       const SENT_END   = /[.!?]['")\]]*(?:\s+|$)/;
       const SENT_END_G = /[.!?]['")\]]*(?:\s+|$)/g;
 
+      let focusNode   = endpoints.focus.node;
+      let focusOffset = endpoints.focus.offset;
       let targetNode = null, targetOffset = 0;
 
-      if (direction > 0) {
-        for (let i = focusIdx; i < textNodes.length; i++) {
-          const tn       = textNodes[i];
-          const text     = tn.data;
-          const startPos = (i === focusIdx) ? focusOffset : 0;
-          const sub      = text.slice(startPos);
-          const m        = SENT_END.exec(sub);
-          if (m) {
-            const afterEnd = startPos + m.index + m[0].length;
-            if (afterEnd < text.length) {
-              targetNode = tn; targetOffset = afterEnd;
-            } else {
-              for (let j = i + 1; j < textNodes.length; j++) {
-                const off = textNodes[j].data.search(/\S/);
-                if (off >= 0) { targetNode = textNodes[j]; targetOffset = off; break; }
+      for (let step = 0; step < Math.max(1, count || 1); step++) {
+        // Find focusNode in our sorted list.
+        let focusIdx = textNodes.indexOf(focusNode.nodeType === 3 ? focusNode : null);
+        if (focusIdx < 0) {
+          // focusNode might be an element wrapper — find the text node inside it.
+          for (let i = 0; i < textNodes.length; i++) {
+            if (textNodes[i].parentElement === focusNode ||
+                focusNode?.contains?.(textNodes[i])) {
+              focusIdx = i; break;
+            }
+          }
+        }
+        if (focusIdx < 0) {
+          Zotero.debug('[ZoteroVim] _extendBySentence: focusNode not in textNodes ' +
+                       '(type=' + focusNode?.nodeType + ' data="' +
+                       (focusNode?.data || focusNode?.textContent || '').slice(0, 20) + '")');
+          break;
+        }
+
+        let stepNode = null, stepOffset = 0;
+        if (direction > 0) {
+          for (let i = focusIdx; i < textNodes.length; i++) {
+            const tn       = textNodes[i];
+            const text     = tn.data;
+            const startPos = (i === focusIdx) ? focusOffset : 0;
+            const sub      = text.slice(startPos);
+            const m        = SENT_END.exec(sub);
+            if (m) {
+              const afterEnd = startPos + m.index + m[0].length;
+              if (afterEnd < text.length) {
+                stepNode = tn; stepOffset = afterEnd;
+              } else {
+                for (let j = i + 1; j < textNodes.length; j++) {
+                  const off = textNodes[j].data.search(/\S/);
+                  if (off >= 0) { stepNode = textNodes[j]; stepOffset = off; break; }
+                }
+              }
+              break;
+            }
+          }
+          if (!stepNode) {
+            const last = textNodes[textNodes.length - 1];
+            stepNode = last; stepOffset = last.data.length;
+          }
+        } else {
+          let found = false;
+          for (let i = focusIdx; i >= 0; i--) {
+            const tn     = textNodes[i];
+            const text   = tn.data;
+            const endPos = (i === focusIdx) ? focusOffset : text.length;
+            const sub    = text.slice(0, endPos);
+
+            const matches = [];
+            SENT_END_G.lastIndex = 0;
+            let m;
+            while ((m = SENT_END_G.exec(sub)) !== null) matches.push(m);
+
+            if (matches.length > 0) {
+              const limit = i === focusIdx ? focusOffset : text.length;
+              for (let k = matches.length - 1; k >= 0; k--) {
+                const sentStart = matches[k].index + matches[k][0].length;
+                if (sentStart < limit) {
+                  stepNode = tn; stepOffset = sentStart; found = true; break;
+                }
+              }
+              if (found) break;
+            }
+            // If previous node ended with sentence punctuation, this node starts a sentence.
+            if (i > 0 && /[.!?]['")\]]*\s*$/.test(textNodes[i - 1].data)) {
+              const off = text.search(/\S/);
+              if (i < focusIdx || (off >= 0 && off < focusOffset)) {
+                stepNode = tn; stepOffset = Math.max(0, off); found = true; break;
               }
             }
-            break;
+          }
+          if (!found) {
+            stepNode   = textNodes[0];
+            stepOffset = Math.max(0, textNodes[0].data.search(/\S/));
           }
         }
-        if (!targetNode) {
-          const last = textNodes[textNodes.length - 1];
-          targetNode = last; targetOffset = last.data.length;
-        }
-      } else {
-        let found = false;
-        for (let i = focusIdx; i >= 0; i--) {
-          const tn     = textNodes[i];
-          const text   = tn.data;
-          const endPos = (i === focusIdx) ? focusOffset : text.length;
-          const sub    = text.slice(0, endPos);
 
-          const matches = [];
-          SENT_END_G.lastIndex = 0;
-          let m;
-          while ((m = SENT_END_G.exec(sub)) !== null) matches.push(m);
-
-          if (matches.length > 0) {
-            const last      = matches[matches.length - 1];
-            const sentStart = last.index + last[0].length;
-            if (i < focusIdx || sentStart < focusOffset - 1) {
-              targetNode = tn; targetOffset = sentStart; found = true; break;
-            }
-          }
-          // If previous node ended with sentence punctuation, this node starts a sentence.
-          if (i > 0 && /[.!?]['")\]]*\s*$/.test(textNodes[i - 1].data)) {
-            const off = text.search(/\S/);
-            if (i < focusIdx || (off >= 0 && off < focusOffset - 1)) {
-              targetNode = tn; targetOffset = Math.max(0, off); found = true; break;
-            }
-          }
+        if (!stepNode) break;
+        if (stepNode === focusNode && stepOffset === focusOffset) {
+          targetNode = stepNode; targetOffset = stepOffset;
+          break;
         }
-        if (!found) {
-          targetNode   = textNodes[0];
-          targetOffset = Math.max(0, textNodes[0].data.search(/\S/));
-        }
+        targetNode = stepNode; targetOffset = stepOffset;
+        focusNode = stepNode; focusOffset = stepOffset;
       }
 
       if (!targetNode) return;

@@ -17,6 +17,8 @@ Visit the [official Zotero Vim Plus website](https://zorrostardust.github.io/zot
 
 [![Zotero Vim Plus demo without audio](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/en.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/en.gif)
 
+**v2.1.0** · In the original PDF, press `zX`, write a margin note and press `Ctrl+Enter` to preview it. Use `Tab` to compare positions and `Enter` to save. Press `f` to follow a citation, including in Zotero 10 Reading Mode.
+
 ## Installation
 
 Download `zoetero-vim-plus.xpi`. In Zotero, open **Tools → Plugins**, click the gear,

@@ -20,6 +20,8 @@ Cliquez dans la page. Utilisez `j` / `k` pour défiler et `h` / `l` pour changer
 
 ## Sélectionner et annoter
 
+Dans le PDF original, appuyez sur `zX`, saisissez le texte puis appuyez sur `Ctrl+Entrée` pour prévisualiser son emplacement. Changez de position avec `Tab` et validez avec `Entrée`.
+
 Appuyez sur `v` et choisissez un indice pour commencer à sélectionner. Avec `Shift+V`, saisissez un mot ou une expression visible et choisissez un résultat. Ajustez la sélection avec `h` / `j` / `k` / `l`. L’indicateur affiche le nombre de caractères sélectionnés. `y` copie, `i` ajoute un commentaire, `zy` surligne en jaune et `zY` souligne. `t` traduit la sélection si Translate for Zotero est configuré. `[a` / `]a` parcourt les annotations.
 
 <a id="manage-library"></a>

@@ -18,6 +18,9 @@ guide_key: shortcuts
 
 | Focus | Keys | Result |
 | --- | --- | --- |
+| PDF | `f` | Hint links, citations and annotations |
+| PDF | `zn` / `zx` / `zX` / `zv` | Note, position first, write first, area |
+| PDF | `ze` | Adjust selected annotation |
 | PDF in Normal mode | `j` / `k`, `h` / `l` | Scroll, or jump to the previous / next page |
 | PDF in Normal mode | `/`, `Space f h` | Search PDF text, or search outline headings |
 | PDF in Normal mode | `Space r t`, then `f` | Open [PDF themes](read-pdfs.md#change-the-pdf-reading-theme) and type a hint to apply a theme |

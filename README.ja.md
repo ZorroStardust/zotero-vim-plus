@@ -14,6 +14,8 @@ macOS、Linux、Windows の **Zotero 7～10** に対応しています。
 
 [![Zotero Vim Plus の無音デモ](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ja.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ja.gif)
 
+**v2.1.0** · 元の PDF で `zX` を押して余白に書き込む文章を入力し、`Ctrl+Enter` でプレビューします。`Tab` で位置を切り替え、`Enter` で保存します。
+
 ## インストール
 
 `zoetero-vim-plus.xpi` をダウンロードします。Zotero の **ツール → プラグイン** を開き、

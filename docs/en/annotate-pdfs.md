@@ -9,6 +9,18 @@ guide_key: annotate-pdfs
 Start in a PDF with selectable text. Click the PDF page and make sure the reader
 is in Normal mode.
 
+## Place native annotations with the keyboard
+
+Start in the original PDF or select text on one page in Visual mode. Press `z` to see colours and annotation commands.
+
+1. Press `zX`, write your text and press `Ctrl+Enter` (also `Cmd+Enter` on Mac) to preview. The plugin looks for space around text, figures and annotations and can reduce the font size for narrow margins. Check the preview, especially on scans or faint artwork.
+2. Cycle with `Tab` or `Shift+Tab`, or type a candidate letter. Press `g` and choose a grid cell. Repeat to refine. Move with `hjkl` and fine-tune with the arrow keys.
+3. Use `i` to edit, `H/L` for width and `+/-` for font size. Press `Enter` to save. `Esc` exits the grid or cancels the draft.
+
+Use `zx` to choose a position before pressing `Enter` to type. Use `zn` for a standalone note or `za` for a highlight with a comment. For an area, press `zv`, confirm the first corner with `Enter` and position the opposite corner. A text selection starts with a rectangle already drawn. Use `o` to swap corners and `J/K` for height.
+
+Select an existing note, text box or area with `f`, then press `ze` to adjust it. New text boxes are checked for overflow after rendering. If text remains clipped, preview the height correction with `ze` and save with `Enter`. Use Zotero’s native controls for rotated text boxes.
+
 ## Make a highlight
 
 1. Press `v` to enter Visual mode. Letter hints appear at visible sentence starts.

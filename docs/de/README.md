@@ -20,6 +20,8 @@ Klicke in die Seite. Mit `j` / `k` scrollst du, mit `h` / `l` wechselst du die S
 
 ## Text auswählen und kommentieren
 
+Im Original-PDF mit `zX` eine Randnotiz schreiben und mit `Strg+Enter` die Vorschau öffnen. Mit `Tab` die Position wechseln und mit `Enter` speichern.
+
 Drücke `v` und wähle einen Hinweis, um Text zu markieren. Mit `Shift+V` kannst du sichtbaren Text eingeben und einen Treffer auswählen. Passe die Auswahl mit `h` / `j` / `k` / `l` an. Die Anzeige zeigt die Anzahl der ausgewählten Zeichen. Mit `y` kopierst du, mit `i` kommentierst du, mit `zy` markierst du gelb und mit `zY` unterstreichst du den Text. Mit eingerichtetem Translate for Zotero übersetzt `t` die Auswahl. `[a` / `]a` wechselt zur vorherigen oder nächsten Anmerkung.
 
 <a id="manage-library"></a>

@@ -14,6 +14,8 @@ macOS, Linux, Windows의 **Zotero 7–10**을 지원합니다.
 
 [![Zotero Vim Plus 무음 시연](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ko.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ko.gif)
 
+**v2.1.0** · 원본 PDF에서 `zX`로 여백에 넣을 글을 입력하고 `Ctrl+Enter`로 미리 봅니다. `Tab`으로 위치를 바꾸고 `Enter`로 저장합니다.
+
 ## 설치
 
 `zoetero-vim-plus.xpi`를 내려받습니다. Zotero에서 **도구 → 플러그인**을 열고 톱니바퀴 메뉴에서

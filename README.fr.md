@@ -14,6 +14,8 @@ Le [site officiel de Zotero Vim Plus](https://zorrostardust.github.io/zotero-vim
 
 [![Démonstration de Zotero Vim Plus sans son](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/fr.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/fr.gif)
 
+**v2.1.0** · Dans le PDF original, appuyez sur `zX`, saisissez le texte puis appuyez sur `Ctrl+Entrée` pour prévisualiser son emplacement. Changez de position avec `Tab` et validez avec `Entrée`.
+
 ## Installation
 
 Téléchargez `zoetero-vim-plus.xpi`. Dans Zotero, ouvrez le gestionnaire d’extensions depuis le menu **Outils**,

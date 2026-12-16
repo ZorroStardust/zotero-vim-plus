@@ -14,6 +14,8 @@ Auf der [offiziellen Website von Zotero Vim Plus](https://zorrostardust.github.i
 
 [![Stumme Demonstration von Zotero Vim Plus](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/de.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/de.gif)
 
+**v2.1.0** · Im Original-PDF mit `zX` eine Randnotiz schreiben und mit `Strg+Enter` die Vorschau öffnen. Mit `Tab` die Position wechseln und mit `Enter` speichern.
+
 ## Installation
 
 Lade `zoetero-vim-plus.xpi` herunter. Öffne in Zotero über das Menü **Extras** die Add-on-Verwaltung.

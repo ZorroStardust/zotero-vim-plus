@@ -14,6 +14,8 @@
 
 [![Демонстрация Zotero Vim Plus без звука](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ru.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ru.gif)
 
+**v2.1.0** · В исходном PDF нажмите `zX`, введите текст на полях и нажмите `Ctrl+Enter` для предпросмотра. Выберите позицию клавишей `Tab` и сохраните с помощью `Enter`.
+
 ## Установка
 
 Скачайте `zoetero-vim-plus.xpi`. В Zotero откройте менеджер дополнений через меню **Инструменты**,

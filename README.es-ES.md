@@ -17,6 +17,8 @@ En el [sitio web oficial de Zotero Vim Plus](https://zorrostardust.github.io/zot
 
 [![Demostración de Zotero Vim Plus sin sonido](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/es-ES.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/es-ES.gif)
 
+**v2.1.0** · En el PDF original, pulsa `zX`, escribe el texto y pulsa `Ctrl+Intro` para ver la vista previa. Cambia de posición con `Tab` y guarda con `Intro`.
+
 ## Instalación
 
 Descarga `zoetero-vim-plus.xpi`. En Zotero, abre **Herramientas → Complementos**,

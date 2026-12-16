@@ -20,6 +20,8 @@ Fai clic nella pagina. Usa `j` / `k` per scorrere e `h` / `l` per cambiare pagin
 
 ## Selezionare e annotare
 
+Nel PDF originale premi `zX`, scrivi il testo e premi `Ctrl+Invio` per vedere l’anteprima. Cambia posizione con `Tab` e salva con `Invio`.
+
 Premi `v` e scegli un suggerimento per iniziare la selezione. Con `Shift+V` puoi digitare un testo visibile e scegliere una corrispondenza. Regola la selezione con `h` / `j` / `k` / `l`. L’indicatore mostra il numero di caratteri selezionati. Usa `y` per copiare, `i` per commentare, `zy` per evidenziare in giallo e `zY` per sottolineare. `t` traduce la selezione se Translate for Zotero è configurato. `[a` / `]a` passa all’annotazione precedente o successiva.
 
 <a id="manage-library"></a>

@@ -52,6 +52,8 @@ cover pages.
 
 ## Follow links and find captions
 
+In Zotero 10 Reading Mode you can also use `f`. Teal marks citations, blue marks annotations and gold marks other links. A `›` indicates a preview. Typing filters labels in place. In dense clusters the first letter also expands the region.
+
 In PDF Normal mode, press `f` to show
 letter hints on visible links, citations, and annotations. Type the hint to
 jump within the paper, select an annotation, or preview a reference or external

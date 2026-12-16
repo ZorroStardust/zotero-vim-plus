@@ -2757,12 +2757,8 @@ Object.assign(ZoteroVim, {
         if (!nodes.length) return;
         let idx = this._cursorNodeIndex(nodes, sel.focusNode);
         if (idx < 0) idx = 0;
-        let pos = { idx, off: Math.max(0, Math.min(sel.focusOffset || 0, nodes[idx].length)) };
-        for (let i = 0; i < times; i++) {
-          pos = direction === 'forward'
-            ? this._cursorAdvancePos(nodes, pos)
-            : this._cursorRetreatPos(nodes, pos);
-        }
+        const start = { idx, off: Math.max(0, Math.min(sel.focusOffset || 0, nodes[idx].length)) };
+        const pos = this._cursorCharPosition(nodes, start, direction === 'forward' ? 1 : -1, times);
         const targetNode = nodes[Math.max(0, Math.min(pos.idx, nodes.length - 1))];
         const targetOff = Math.max(0, Math.min(pos.off, targetNode.length));
         const r = doc.createRange();
@@ -2790,8 +2786,13 @@ Object.assign(ZoteroVim, {
   _cursorMoveLine(state, pdfWin, direction, count = 0) {
     try {
       const times = Math.max(1, count || 1);
-      for (let i = 0; i < times; i++) {
-        if (!this._cursorMoveLineOnce(state, pdfWin, direction)) break;
+      if (this._isReadingModeDocument?.(pdfWin.document)) {
+        if (!this._reflowEnsureCaret(state, pdfWin)) return;
+        this._reflowMoveLine(state, pdfWin, direction, times);
+      } else {
+        for (let i = 0; i < times; i++) {
+          if (!this._cursorMoveLineOnce(state, pdfWin, direction)) break;
+        }
       }
       this._updateVisualCursor(state, pdfWin);
     } catch (e) {
@@ -2801,13 +2802,6 @@ Object.assign(ZoteroVim, {
 
   _cursorMoveLineOnce(state, pdfWin, direction) {
     try {
-      if (this._isReadingModeDocument?.(pdfWin.document)) {
-        if (!this._reflowEnsureCaret(state, pdfWin)) return false;
-        const moved = this._reflowMoveLineOnce(state, pdfWin, direction);
-        if (!moved) this._showStatus(state,
-          direction > 0 ? '→ document end' : '→ document top', 900);
-        return moved;
-      }
       if (!this._ensureCursorCaret(state, pdfWin)) return false;
       const doc = pdfWin.document;
       const sel = pdfWin.getSelection();
@@ -3659,6 +3653,17 @@ Object.assign(ZoteroVim, {
       off = Math.max(0, nodes[idx].length - 1);
     }
     return { idx, off };
+  },
+
+  /** Repeat a character motion until the count is spent or the document boundary is reached. */
+  _cursorCharPosition(nodes, position, direction, count) {
+    for (let step = 0; step < count; step++) {
+      const next = direction > 0 ? this._cursorAdvancePos(nodes, position)
+        : this._cursorRetreatPos(nodes, position);
+      if (next.idx === position.idx && next.off === position.off) break;
+      position = next;
+    }
+    return position;
   },
 
   _cursorMoveWord(state, pdfWin, direction, bigWord, count) {
@@ -4557,7 +4562,14 @@ Object.assign(ZoteroVim, {
     try {
       const container = this._getScrollContainer(pdfWin);
       if (!container) return;
-      const cr = container.getBoundingClientRect?.();
+      const { scrollingElement, documentElement } = pdfWin.document;
+      const documentScroll = container === scrollingElement || container === documentElement;
+      // A scrolling document's element bounds can extend beyond the iframe viewport.
+      const cr = documentScroll ? {
+        top: 0, left: 0,
+        bottom: documentElement?.clientHeight || pdfWin.innerHeight,
+        right: documentElement?.clientWidth || pdfWin.innerWidth,
+      } : container.getBoundingClientRect?.();
       if (!cr) return;
 
       const marginY = 28;
@@ -4578,10 +4590,12 @@ Object.assign(ZoteroVim, {
       }
 
       if (dx || dy) {
-        // Clamp per-update pan to avoid large jumps on irregular text geometry.
-        const maxPan = 120;
-        dx = Math.max(-maxPan, Math.min(maxPan, dx));
-        dy = Math.max(-maxPan, Math.min(maxPan, dy));
+        if (!documentScroll) {
+          // Clamp per-update pan to avoid large jumps on irregular PDF text geometry.
+          const maxPan = 120;
+          dx = Math.max(-maxPan, Math.min(maxPan, dx));
+          dy = Math.max(-maxPan, Math.min(maxPan, dy));
+        }
         // Keep cursor tracking tight in visual mode; avoid smooth lag here.
         this._scrollContainerBy(container, dx, dy);
       }
@@ -4902,7 +4916,7 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  /** Extend selection left/right by one character (h/l). */
+  /** Extend selection left/right by the requested character count (h/l). */
   _extendByChar(state, pdfWin, direction, count = 1) {
     if (this._isReadingModeDocument?.(pdfWin.document)) {
       return this._reflowExtendByChar(state, pdfWin, direction, count);
@@ -4915,11 +4929,8 @@ Object.assign(ZoteroVim, {
       const nodes = keys.items.map(it => it.node);
       const idx = this._cursorNodeIndex(nodes, endpoints.focus.node);
       if (idx < 0) return;
-      let pos = { idx, off: Math.min(endpoints.focus.offset, nodes[idx].length) };
-      for (let step = 0; step < Math.max(1, count || 1); step++) {
-        pos = direction > 0 ? this._cursorAdvancePos(nodes, pos)
-          : this._cursorRetreatPos(nodes, pos);
-      }
+      const start = { idx, off: Math.min(endpoints.focus.offset, nodes[idx].length) };
+      const pos = this._cursorCharPosition(nodes, start, direction, Math.max(1, count || 1));
       this._applyReaderVisualSelection(state, pdfWin, endpoints.anchor,
         { node: nodes[pos.idx], offset: pos.off }, { keys, wordAnchor: endpoints.wordAnchor });
     } catch (e) {
@@ -6587,9 +6598,8 @@ Object.assign(ZoteroVim, {
   /**
    * Jump to a mark ("`<x>") — instant page flip (no animated scroll), then
    * the saved viewport-centre position is scrolled to the centre again with
-   * forced instant scrolling.  The stored page/ratio is always used so the
-   * jump reproduces the exact view that was marked; the annotation key (when
-   * present) only feeds state.lastAnnotationKey for follow-up commands.
+   * forced instant scrolling. In Reading Mode, convert PDF page positions to
+   * the reflowed document's scroll ratio before jumping.
    */
   async _jumpMark(state, reader, pdfWin, char, location = null) {
     try {
@@ -6598,7 +6608,18 @@ Object.assign(ZoteroVim, {
         this._showStatus(state, '✗ mark ' + char + ' not set', 2000);
         return false;
       }
-      let { pageIndex, ratio } = location || mark;
+      const readingMode = this._isReadingModeDocument?.(pdfWin.document);
+      let destination = location || mark;
+      if (readingMode && destination.pageIndex != null) {
+        destination = this._reflowMarkLocation(reader, pdfWin, destination);
+        if (!destination) {
+          this._showStatus(state, this._isZhLocale()
+            ? '✗ 阅读模式中无法定位标记 ' + char
+            : '✗ Cannot locate mark ' + char + ' in Reading Mode', 2000);
+          return false;
+        }
+      }
+      let { pageIndex, ratio } = destination;
       let annotationOK = true;
       if (mark.key) {
         const attachment = Zotero.Items.get(reader.itemID);
@@ -6611,7 +6632,7 @@ Object.assign(ZoteroVim, {
         }
         // Legacy marks migrated from the old annotation-tag scheme carry no
         // stored position — derive it from the annotation as a fallback.
-        if (pageIndex === null && target && !location) {
+        if (pageIndex === null && target && !location && !readingMode) {
           const pos = await this._annotationPageRatio(pdfWin, target);
           pageIndex = pos.pageIndex;
           ratio = pos.ratio;

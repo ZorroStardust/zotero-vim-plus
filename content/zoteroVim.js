@@ -928,7 +928,7 @@ var ZoteroVim = {
       this._closeReaderOutlineExplorer(state);
       this._closeTranslationPopup(state, false);
       clearInterval(state._pdfViewSyncTimer);
-      this._restoreReaderKeyForwarding(reader, state);
+      this._restoreReaderKeyForwarding(state);
       this._restoreAnnotationDeletionFlag(state, reader);
       this._clearReaderPdfViewListeners(state);
       if (outerDoc) outerDoc.removeEventListener('focusin', outerFocusinHandover, true);
@@ -1158,6 +1158,10 @@ var ZoteroVim = {
       if (wantedWins.includes(viewWin)) continue;
       this._clearOrderedReaderVisual?.(state, viewWin);
       this._clearReaderJumpCue?.(state, viewWin);
+      this._clearReflowJumpCue?.(state, viewWin);
+      if (state._reflowCaptionsCache?.pdfWin === viewWin) delete state._reflowCaptionsCache;
+      if (state._reflowCaptionJump?.pdfWin === viewWin) delete state._reflowCaptionJump;
+      if (state._reflowHeadingJump?.pdfWin === viewWin) delete state._reflowHeadingJump;
       if (state._translationPopup?.pdfWin === viewWin) {
         this._closeTranslationPopup(state, false);
       }
@@ -1311,17 +1315,14 @@ var ZoteroVim = {
    */
   _patchReaderKeyForwarding(reader, state) {
     try {
-      const views = this._readerAllViews(reader);
-      if (!views.length) {
-        const internal = reader?._internalReader;
-        if (internal?._primaryView) views.push(internal._primaryView);
-        if (internal?._secondaryView) views.push(internal._secondaryView);
-      }
-      for (let view of views) {
-        if (!view) continue;
+      const views = new Set(this._readerAllViews(reader).map(view => {
         // Work on the raw content object — assignments through an Xray would
         // only touch the Xray shadow, not the view Zotero actually calls.
-        try { view = Components.utils.unwrap(view); } catch (_) {}
+        try { return Components.utils.unwrap(view); } catch (_) { return view; }
+      }));
+      // Keep the base views patched while hidden under Reading Mode overlays.
+      this._restoreReaderKeyForwarding(state, views);
+      for (const view of views) {
         const patches = state.zvKeyPatches = state.zvKeyPatches || new Map();
         // Patch each view only once.  No re-checking: comparing the installed
         // wrapper across the chrome/content boundary can never yield object
@@ -1438,32 +1439,34 @@ var ZoteroVim = {
     }
   },
 
-  _restoreReaderKeyForwarding(reader, state) {
+  /** Restore and release patches for destroyed views, or all patches on reader cleanup. */
+  _restoreReaderKeyForwarding(state, liveViews = null) {
     try {
       const patches = state?.zvKeyPatches;
       if (patches) {
         for (const [view, patch] of patches) {
+          if (liveViews?.has(view)) continue;
           try {
-            if (!patch || typeof patch.orig !== 'function') continue;
-            if (patch.target && patch.prop) {
+            if (patch?.target && patch.prop) {
               patch.target[patch.prop] = patch.orig;
-            } else if (view && typeof view._onKeyDown === 'function') {
+            } else if (patch && view && typeof view._onKeyDown === 'function') {
               view._onKeyDown = patch.orig;
             }
           } catch (_) {}
+          patches.delete(view);
         }
-        patches.clear();
       }
       const textFocusPatches = state?.zvTextFocusPatches;
       if (textFocusPatches) {
         for (const [view, patch] of textFocusPatches) {
+          if (liveViews?.has(view)) continue;
           try {
             if (view && patch && typeof patch.orig === 'function') {
               view._textAnnotationFocused = patch.orig;
             }
           } catch (_) {}
+          textFocusPatches.delete(view);
         }
-        textFocusPatches.clear();
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _restoreReaderKeyForwarding error: ' + e);
@@ -1484,7 +1487,10 @@ var ZoteroVim = {
         viewWin.document.removeEventListener('pointerdown', handlers.pointerdown, true);
         viewWin.document.removeEventListener('copy', handlers.copy, true);
       } catch (_) {}
-      try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
+      try {
+        (handlers.scrollTarget || handlers.scrollEl)
+          ?.removeEventListener('scroll', handlers.scroll, { passive: true });
+      } catch (_) {}
     }
     state._pdfViewHandlers.clear();
   },

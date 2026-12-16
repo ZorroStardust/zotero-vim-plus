@@ -1425,7 +1425,9 @@ async function main() {
     const first = { pageIndex: 3, rects: [[30, 45, 90, 60]] };
     const second = { pageIndex: 3, rects: [[30, 80, 90, 97]] };
     const figure = { pageIndex: 5, rects: [[30, 100, 90, 140]] };
-    pane.view._pdfPages = { 0: { overlays: [
+    pane.view._pdfPages = { 0: { chars: [
+      { c: 'Fig. ', rect: [100, 680, 128, 694] }, { c: '2', rect: [130, 680, 160, 694] },
+    ], overlays: [
       { type: 'citation', position: { pageIndex: 0, rects: [[20, 620, 90, 635]] },
         references: [{ position: first }, { position: second }] },
       { type: 'internal-link', position: { pageIndex: 0, rects: [[22, 620, 37, 635]] },
@@ -1463,6 +1465,79 @@ async function main() {
     await settle();
     assert.equal(ui.linkPreview, undefined);
     assert.deepEqual(jumps, [second, first, figure]);
+  });
+
+  await check('dense citation hints scan source glyphs once and defer destination text', () => {
+    const pane = prepareLinkPane(fixture().primary);
+    let reads = 0;
+    const chars = Array.from({ length: 5000 }, () => ({
+      get rect() { reads++; return [20, 400, 25, 410]; }, c: '1',
+    }));
+    const overlays = Array.from({ length: 100 }, (_, i) => ({
+      type: 'internal-link',
+      position: { pageIndex: 0, rects: [[20, 500 + i, 30, 510 + i]] },
+      destinationPosition: { pageIndex: 3, rects: [[20, 100, 30, 110]] },
+    }));
+    pane.view._pdfPages = { 0: { chars, overlays } };
+    const ui = { view: pane.view, pdfDoc: pane.app.pdfDocument, citationRows: new WeakMap() };
+    const targets = z._readerNativeLinkTargets(ui, 0);
+    assert.equal(targets.length, 100);
+    assert.ok(targets.every(target => z._readerLinkHasPreview(target)));
+    assert.equal(reads, chars.length);
+    z._readerNativeLinkTargets(ui, 0);
+    assert.equal(reads, chars.length);
+    pane.view._pdfPages[0].chars = chars.slice();
+    z._readerNativeLinkTargets(ui, 0);
+    assert.equal(reads, 2 * chars.length);
+  });
+
+  await check('unparsed citation numbers preview destination text before Enter', async () => {
+    const f = fixture();
+    const pane = prepareLinkPane(f.primary);
+    const destination = { pageIndex: 3, rects: [[40, 740, 40, 740]] };
+    const source = { pageIndex: 0, rects: [[30, 680, 60, 694]] };
+    pane.view._pdfPages = { 0: {
+      chars: [{ c: '[12]', rect: source.rects[0] }],
+      overlays: [{ type: 'internal-link', position: source, destinationPosition: destination }],
+    } };
+    pane.app.pdfDocument.getPage = async () => ({ getTextContent: async () => ({ items:
+      ['[12] Smith.', 'Paper title.', '[13] Jones.'].map((str, i) => ({
+        str, width: 100, height: 10, transform: [10, 0, 0, 10, 40, 730 - i * 12],
+      })) }) });
+    const jumps = [];
+    pane.view.navigate = payload => jumps.push(payload.position);
+    key(f, 'f');
+    const ui = f.state._readerLinkHints;
+    const [badge] = ui.badges;
+    assert.match(badge.restEl.textContent, /›$/);
+    key(f, badge.label);
+    await settle();
+    assert.deepEqual(jumps, []);
+    assert.equal(ui.linkPreview.choices[0].text, '[12] Smith. Paper title.');
+    key(f, 'Enter');
+    assert.deepEqual(jumps, [destination]);
+  });
+
+  await check('authored numeric citations preview even without Zotero overlays', async () => {
+    const f = fixture();
+    const pane = prepareLinkPane(f.primary);
+    const dest = [3, { name: 'XYZ' }, 40, 740, null];
+    pane.app.pdfDocument.getPage = async () => ({
+      getAnnotations: () => [{ subtype: 'Link', rect: [30, 680, 60, 694], dest }],
+      getTextContent: () => ({ items: [{ str: '12', width: 20, height: 10,
+        transform: [10, 0, 0, 10, 35, 681] }] }),
+    });
+    pane.app.pdfLinkService.goToDestination = value => pane.calls.push(value);
+    key(f, 'f');
+    await settle();
+    const ui = f.state._readerLinkHints;
+    const [badge] = ui.badges;
+    assert.match(badge.restEl.textContent, /›$/);
+    key(f, badge.label);
+    assert.ok(ui.linkPreview);
+    key(f, 'Escape');
+    await settle();
+    assert.deepEqual(pane.calls, []);
   });
 
   await check('blue annotation hints coexist with links and select in the originating split', () => {
@@ -1639,6 +1714,9 @@ async function main() {
     const [badge] = f.state._readerLinkHints.badges;
     assert.equal(f.state._readerLinkHints.badges.length, 1);
     key(f, badge.label.toLowerCase());
+    assert.deepEqual(pane.calls, []);
+    assert.ok(f.state._readerLinkHints.linkPreview);
+    key(f, 'Enter');
     await settle();
     assert.deepEqual(pane.calls, [dest]);
     assert.equal(clones.at(-1).target, pane.win);

@@ -246,13 +246,12 @@ Object.assign(ZoteroVim, {
     return null;
   },
 
-  _reflowVerticalPosition(pdfWin, pointer, direction, preferredX = null, spans = null) {
-    const doc = pdfWin?.document;
-    const list = spans || this._reflowTextSpans(pdfWin);
-    if (!list.length || !pointer?.node) return null;
-    const lines = this._reflowTextLines(pdfWin, list);
+  /** Resolve a counted vertical motion against one snapshot of the rendered lines. */
+  _reflowVerticalPosition(pdfWin, pointer, direction, preferredX, count) {
+    if (!pointer?.node) return null;
+    const lines = this._reflowTextLines(pdfWin);
     if (!lines.length) return null;
-    const measure = this._reflowTextGeometry(doc, 'caret');
+    const measure = this._reflowTextGeometry(pdfWin.document, 'caret');
     const caret = measure(pointer.node, pointer.offset);
     let lineIndex = -1;
     let currentRect = caret;
@@ -272,7 +271,7 @@ Object.assign(ZoteroVim, {
       }
     }
     if (lineIndex < 0 || !currentRect) return null;
-    const sourceX = Number.isFinite(preferredX) ? preferredX : currentRect.left;
+    let x = Number.isFinite(preferredX) ? preferredX : currentRect.left;
     const bounds = line => {
       let left = Infinity;
       let right = -Infinity;
@@ -282,17 +281,20 @@ Object.assign(ZoteroVim, {
       }
       return { left, right };
     };
-    const source = bounds(lines[lineIndex]);
-    for (let i = lineIndex + direction; i >= 0 && i < lines.length; i += direction) {
-      const line = lines[i];
+    let source = bounds(lines[lineIndex]);
+    let result = null;
+    for (let step = 1; step <= count; step++) {
+      lineIndex += direction;
+      const line = lines[lineIndex];
+      if (!line) break;
       const target = bounds(line);
       const disjoint = target.left > source.right || source.left > target.right;
-      const x = disjoint
-        ? target.left + Math.min(
-          Math.max(0, sourceX - source.left),
+      if (disjoint) {
+        x = target.left + Math.min(
+          Math.max(0, x - source.left),
           Math.max(0, source.right - source.left),
-          Math.max(0, target.right - target.left))
-        : sourceX;
+          Math.max(0, target.right - target.left));
+      }
       let best = null;
       let nearest = Infinity;
       for (const { textNode, rect } of line) {
@@ -305,10 +307,11 @@ Object.assign(ZoteroVim, {
           best = { node: textNode, offset };
         }
       }
-      if (best) return { pointer: best, preferredX: x };
-      return null;
+      if (!best) break;
+      result = { pointer: best, preferredX: x, steps: step };
+      source = target;
     }
-    return null;
+    return result;
   },
 
   _reflowSameNode(left, right) {
@@ -694,19 +697,11 @@ Object.assign(ZoteroVim, {
       pdfWin.focus();
       const endpoints = this._readerVisualEndpoints(state, pdfWin);
       if (!endpoints) return;
-      const spans = this._reflowTextSpans(pdfWin);
-      let focus = { node: endpoints.focus.node, offset: endpoints.focus.offset };
-      let moved = false;
-      for (let step = 0; step < Math.max(1, count || 1); step++) {
-        const target = this._reflowVerticalPosition(pdfWin, focus, direction,
-          state.visualPreferredX, spans);
-        if (!target?.pointer) break;
-        focus = target.pointer;
+      const target = this._reflowVerticalPosition(pdfWin, endpoints.focus, direction,
+        state.visualPreferredX, Math.max(1, count || 1));
+      if (target) {
         state.visualPreferredX = target.preferredX;
-        moved = true;
-      }
-      if (moved) {
-        this._reflowApplyReaderVisualSelection(state, pdfWin, endpoints.anchor, focus,
+        this._reflowApplyReaderVisualSelection(state, pdfWin, endpoints.anchor, target.pointer,
           { updatePreferredX: false });
       }
     } catch (e) {
@@ -723,13 +718,9 @@ Object.assign(ZoteroVim, {
       if (!nodes.length) return;
       const index = this._cursorNodeIndex(nodes, endpoints.focus.node);
       if (index < 0) return;
-      let position = { idx: index,
+      const start = { idx: index,
         off: Math.max(0, Math.min(endpoints.focus.offset, nodes[index].length)) };
-      for (let step = 0; step < Math.max(1, count || 1); step++) {
-        position = direction > 0
-          ? this._cursorAdvancePos(nodes, position)
-          : this._cursorRetreatPos(nodes, position);
-      }
+      const position = this._cursorCharPosition(nodes, start, direction, Math.max(1, count || 1));
       const targetNode = nodes[Math.max(0, Math.min(position.idx, nodes.length - 1))];
       this._reflowApplyReaderVisualSelection(state, pdfWin, endpoints.anchor,
         { node: targetNode, offset: Math.max(0, Math.min(position.off, targetNode.length)) });
@@ -746,9 +737,10 @@ Object.assign(ZoteroVim, {
       let current = { anchor: endpoints.anchor, focus: endpoints.focus };
       let moved = false;
       const stepDirection = direction === 'forward' || direction > 0 ? 1 : -1;
+      const spans = this._reflowTextSpans(pdfWin);
       for (let step = 0; step < Math.max(1, count || 1); step++) {
         const tokens = this._reflowTokens(pdfWin,
-          [current.anchor, current.focus], 1 + Math.min(step, 2));
+          [current.anchor, current.focus], 1 + Math.min(step, 2), spans);
         if (!tokens.length) break;
         const next = this._reflowHorizontalTokenSelection(tokens,
           current.anchor, current.focus, stepDirection);
@@ -829,17 +821,19 @@ Object.assign(ZoteroVim, {
     } catch (_) { return false; }
   },
 
-  _reflowMoveLineOnce(state, pdfWin, direction) {
+  _reflowMoveLine(state, pdfWin, direction, count) {
     const selection = pdfWin.getSelection?.();
-    if (!selection?.focusNode || selection.focusNode.nodeType !== 3) return false;
+    if (selection?.focusNode?.nodeType !== 3) return;
     const focus = { node: selection.focusNode, offset: selection.focusOffset || 0 };
     const target = this._reflowVerticalPosition(pdfWin, focus, direction,
-      state.cursorPreferredX);
-    if (!target?.pointer) return false;
-    if (!this._reflowSetCaret(pdfWin, target.pointer)) return false;
-    state.cursorPreferredX = target.preferredX;
-    state.visualCursor = { textNode: target.pointer.node, offset: target.pointer.offset };
-    return true;
+      state.cursorPreferredX, count);
+    if (target && this._reflowSetCaret(pdfWin, target.pointer)) {
+      state.cursorPreferredX = target.preferredX;
+      state.visualCursor = { textNode: target.pointer.node, offset: target.pointer.offset };
+    }
+    if (!target || target.steps < count) {
+      this._showStatus(state, direction > 0 ? '→ document end' : '→ document top', 900);
+    }
   },
 
   _reflowMoveWord(state, pdfWin, direction, bigWord, count) {
@@ -847,8 +841,9 @@ Object.assign(ZoteroVim, {
     if (!selection?.focusNode || selection.focusNode.nodeType !== 3) return;
     let focus = { node: selection.focusNode, offset: selection.focusOffset || 0 };
     const forward = direction === 'forward' || direction > 0;
+    const spans = this._reflowTextSpans(pdfWin);
     for (let step = 0; step < Math.max(1, count || 1); step++) {
-      const tokens = this._reflowTokens(pdfWin, [focus], 1, null, bigWord);
+      const tokens = this._reflowTokens(pdfWin, [focus], 1, spans, bigWord);
       if (!tokens.length) break;
       let target = null;
       if (forward) {
@@ -1172,6 +1167,7 @@ Object.assign(ZoteroVim, {
     const scroll = this._reflowScrollToElement(pdfWin, element);
     if (!scroll) return false;
     state._reflowCaptionJump = {
+      pdfWin,
       kind: entry.kind,
       element,
       startScrollTop: scroll.start,
@@ -1222,6 +1218,7 @@ Object.assign(ZoteroVim, {
         return false;
       }
       state._reflowCaptionJump = {
+        pdfWin,
         kind,
         element: target.element,
         startScrollTop: scroll.start,
@@ -1270,8 +1267,6 @@ Object.assign(ZoteroVim, {
         || !selection?.rangeCount) return null;
     const range = selection.getRangeAt(0);
     if (!range || range.collapsed) return null;
-    const text = String(range.toString?.() || '');
-    if (!text.trim()) return null;
     let annotation;
     try { annotation = view.getAnnotationFromRange(range, 'highlight'); }
     catch (e) {
@@ -1279,6 +1274,8 @@ Object.assign(ZoteroVim, {
       return null;
     }
     if (!annotation) return null;
+    const text = annotation.text?.trim?.() || String(range.toString?.() || '').trim();
+    if (!text) return null;
     let position;
     try { position = JSON.parse(JSON.stringify(annotation.position)); }
     catch (_) { return null; }
@@ -1431,7 +1428,7 @@ Object.assign(ZoteroVim, {
   },
 
   _showReflowJumpCue(state, pdfWin, elements) {
-    this._clearReflowJumpCue(state, pdfWin);
+    this._clearReflowJumpCue(state);
     const doc = pdfWin?.document;
     const list = (elements || []).filter(el => el?.isConnected && el.getBoundingClientRect);
     if (!doc?.body || !list.length) return;
@@ -1518,6 +1515,7 @@ Object.assign(ZoteroVim, {
       return false;
     }
     state._reflowHeadingJump = {
+      pdfWin,
       element: target.element,
       startScrollTop: scroll.start,
       targetScrollTop: scroll.target,

@@ -750,6 +750,30 @@ check('Visual line and character motions repeat by count', () => {
   }
 });
 
+check('Large Visual character counts stop at the first and last PDF text positions', () => {
+  const f = pdfTextFixture();
+  const [word] = f.addPage(0, 0, [['abc', 40, 295, 60]]);
+  const advance = z._cursorAdvancePos;
+  const retreat = z._cursorRetreatPos;
+  let steps = 0;
+  z._cursorAdvancePos = function (...args) { steps++; return advance.apply(this, args); };
+  z._cursorRetreatPos = function (...args) { steps++; return retreat.apply(this, args); };
+  try {
+    const right = f.start(word, 0, 2);
+    z._executeAction('extendRight', {}, right, f.pdfWin, 100000);
+    assert.equal(right._orderedVisual.focus.offset, 3);
+    assert.equal(steps, 2);
+
+    const left = f.start(word, 3, 1);
+    z._executeAction('extendLeft', {}, left, f.pdfWin, 100000);
+    assert.equal(left._orderedVisual.focus.offset, 0);
+    assert.equal(steps, 4);
+  } finally {
+    z._cursorAdvancePos = advance;
+    z._cursorRetreatPos = retreat;
+  }
+});
+
 check('Visual sentence and paragraph motions repeat by count', () => {
   const originalUpdateIndicator = z._updateIndicator;
   z._updateIndicator = () => {};

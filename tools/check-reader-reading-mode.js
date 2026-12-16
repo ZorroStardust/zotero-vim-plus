@@ -216,6 +216,48 @@ check('Reading Mode listener sync targets the SDT window and patches its forward
   assert.equal(f.state._pdfViewHandlers.has(f.baseWin), true);
 });
 
+check('Repeated Reading Mode toggles release old overlays and keep the base forwarder', () => {
+  const f = fixture({ readingMode: false });
+  const original = f.baseView._onKeyDown;
+  z._syncReaderPdfViewListeners(f.reader, f.state);
+  const baseForwarder = f.baseView._onKeyDown;
+  assert.notEqual(baseForwarder, original);
+
+  for (let cycle = 0; cycle < 10; cycle++) {
+    const win = fakeWindow('overlay-' + cycle);
+    const onKeyDown = () => {};
+    const view = { _iframeWindow: win, _options: { onKeyDown } };
+    f.ir._primarySDTView = view;
+    f.ir._state.primaryReadingModeEnabled = true;
+    z._syncReaderPdfViewListeners(f.reader, f.state);
+    assert.equal(f.state.zvKeyPatches.size, 2);
+    assert.notEqual(view._options.onKeyDown, onKeyDown);
+    assert.equal(f.baseView._onKeyDown, baseForwarder);
+    assert.equal(win.document.count('scroll'), 1);
+    f.state._reflowCaptionsCache = { pdfWin: win };
+    f.state._reflowCaptionJump = { pdfWin: win };
+    f.state._reflowHeadingJump = { pdfWin: win };
+
+    f.ir._primarySDTView = null;
+    f.ir._state.primaryReadingModeEnabled = false;
+    win.closed = true;
+    z._syncReaderPdfViewListeners(f.reader, f.state);
+    assert.equal(f.state.zvKeyPatches.size, 1);
+    assert.equal(view._options.onKeyDown, onKeyDown);
+    assert.equal(f.baseView._onKeyDown, baseForwarder);
+    assert.equal(win.count('keydown'), 0);
+    assert.equal(win.document.count('scroll'), 0);
+    assert.equal(f.state._reflowCaptionsCache, undefined);
+    assert.equal(f.state._reflowCaptionJump, undefined);
+    assert.equal(f.state._reflowHeadingJump, undefined);
+  }
+  z._clearReaderPdfViewListeners(f.state);
+  z._restoreReaderKeyForwarding(f.state);
+  assert.equal(f.baseWin.document.count('scroll'), 0);
+  assert.equal(f.baseView._onKeyDown, original);
+  assert.equal(f.state.zvKeyPatches.size, 0);
+});
+
 check('Split Reading Mode toggle keeps the active split when its SDT view is removed', () => {
   const primaryWin = fakeWindow('primary');
   const secondaryBaseWin = fakeWindow('secondary-base');
@@ -420,7 +462,10 @@ function reflowFixture() {
     nodeType: 1, tagName: 'HTML', id: '', dataset: {}, parentElement: null,
     ownerDocument: doc, children: [], style: {}, scrollTop: 0, scrollLeft: 0,
     clientHeight: 600, clientWidth: 800, scrollHeight: 1200,
-    getBoundingClientRect() { return { left: 0, right: 800, top: 0, bottom: 600, width: 800, height: 600 }; },
+    getBoundingClientRect() {
+      return { left: 0, right: 800, top: -this.scrollTop, bottom: this.scrollHeight - this.scrollTop,
+        width: 800, height: this.scrollHeight };
+    },
     scrollBy(...args) { this.scrollTop += args.length === 1 ? args[0].top || 0 : args[1] || 0; },
     scrollTo(...args) { this.scrollTop = args.length === 1 ? args[0].top || 0 : args[1] || 0; },
   });
@@ -534,9 +579,12 @@ function reflowFixture() {
       },
       intersectsNode(node) { return node === this.startContainer || node === this.endContainer; },
       toString() {
-        if (this.startContainer?.nodeType !== 3) return '';
-        if (this.startContainer !== this.endContainer) return '';
-        return this.startContainer.data.slice(this.startOffset, this.endOffset);
+        const start = allText.indexOf(this.startContainer);
+        const end = allText.indexOf(this.endContainer);
+        if (start < 0 || end < start) return '';
+        return allText.slice(start, end + 1).map(node => node.data.slice(
+          node === this.startContainer ? this.startOffset : 0,
+          node === this.endContainer ? this.endOffset : node.length)).join('');
       },
     };
     return range;
@@ -718,7 +766,7 @@ check('Reflow Cursor mode moves lines, words, chars, boundaries and finds charac
   z._cursorMoveByGranularity(state, r.win, 'backward', 'word', 1);
   assert.equal(r.selection.focusNode, r.nodeA);
   assert.equal(r.selection.focusOffset, 6);
-  z._cursorMoveLineOnce(state, r.win, 1);
+  z._cursorMoveLine(state, r.win, 1);
   assert.equal(r.selection.focusNode, r.nodeB);
   z._cursorMoveToLineBoundary(state, r.win, true);
   assert.equal(r.selection.focusNode, r.nodeB);
@@ -731,6 +779,82 @@ check('Reflow Cursor mode moves lines, words, chars, boundaries and finds charac
   assert.equal(r.selection.focusOffset, 0);
   z._cursorFindChar(state, r.win, 'f', 'l', 1);
   assert.equal(r.selection.focusOffset, 1);
+});
+
+check('Reading Mode follows the selection past both viewport edges', () => {
+  const r = reflowFixture();
+  const state = { mode: 'visual', activePdfWin: r.win, pdfWin: r.win, visualPreferredX: null };
+  Object.assign(r.nodeA._rect, { top: -80, bottom: -68 });
+  Object.assign(r.nodeB._rect, { top: 800, bottom: 812 });
+  r.scrollEl.scrollTop = 300;
+  r.scrollEl.scrollHeight = 2400;
+  r.setCaret(r.nodeA, 0);
+  z._extendByLine(state, r.win, 1);
+  assert.equal(r.selection.focusNode, r.nodeB);
+  assert.equal(r.scrollEl.scrollTop, 540);
+  z._extendByLine(state, r.win, -1);
+  assert.equal(r.selection.focusNode, r.nodeA);
+  assert.equal(r.scrollEl.scrollTop, 432);
+});
+
+check('Counted Reading Mode line motions measure the layout once in Visual and Cursor mode', () => {
+  const r = reflowFixture();
+  const realTextLines = z._reflowTextLines;
+  let layouts = 0;
+  z._reflowTextLines = function (...args) {
+    layouts++;
+    return realTextLines.apply(this, args);
+  };
+  try {
+    const state = { mode: 'visual', activePdfWin: r.win, pdfWin: r.win, visualPreferredX: null };
+    r.setCaret(r.nodeA, 2);
+    z._executeAction('extendDown', {}, state, r.win, 3);
+    assert.equal(r.selection.anchorNode, r.nodeA);
+    assert.equal(r.selection.anchorOffset, 2);
+    assert.equal(r.selection.focusNode, r.nodeD);
+    assert.equal(layouts, 1);
+    z._executeAction('extendUp', {}, state, r.win, 100000);
+    assert.equal(r.selection.focusNode, r.nodeA);
+    assert.equal(r.selection.focusOffset, 2);
+    assert.equal(layouts, 2);
+
+    state.mode = 'cursor';
+    z._executeAction('cursorDown', {}, state, r.win, 3);
+    assert.equal(r.selection.isCollapsed, true);
+    assert.equal(r.selection.focusNode, r.nodeD);
+    assert.equal(layouts, 3);
+    z._executeAction('cursorUp', {}, state, r.win, 100000);
+    assert.equal(r.selection.focusNode, r.nodeA);
+    assert.equal(r.selection.focusOffset, 2);
+    assert.equal(layouts, 4);
+  } finally {
+    z._reflowTextLines = realTextLines;
+  }
+});
+
+check('Counted Reading Mode character motions stop at the end of the text', () => {
+  const r = reflowFixture();
+  const state = { mode: 'visual', activePdfWin: r.win, pdfWin: r.win };
+  const advance = z._cursorAdvancePos;
+  let steps = 0;
+  z._cursorAdvancePos = function (...args) {
+    steps++;
+    return advance.apply(this, args);
+  };
+  try {
+    r.setCaret(r.nodeE, r.nodeE.length - 1);
+    z._executeAction('extendRight', {}, state, r.win, 100000);
+    assert.equal(r.selection.focusNode, r.nodeE);
+    assert.equal(r.selection.focusOffset, r.nodeE.length);
+    assert.equal(steps, 2);
+    state.mode = 'cursor';
+    r.setCaret(r.nodeE, r.nodeE.length);
+    z._executeAction('cursorRight', {}, state, r.win, 100000);
+    assert.equal(r.selection.focusOffset, r.nodeE.length);
+    assert.equal(steps, 3);
+  } finally {
+    z._cursorAdvancePos = advance;
+  }
 });
 
 check('Reading Mode enters Visual and Cursor modes at the viewport text', () => {
@@ -849,6 +973,37 @@ check('Reading Mode jumps to figures, tables, and bookmarks', async () => {
   assert.match(state._lastStatus, /mark a/);
 });
 
+check('Reading Mode resolves saved PDF marks from the key chord, explorer and traversal', async () => {
+  const f = fixture();
+  f.sdtWin.document.getElementById = id => id === 'sdt-content' ? { id } : null;
+  f.sdtView._pagesCount = 4;
+  f.sdtView._getPageStartElement = page => page !== 0 && {
+    getBoundingClientRect: () => ({ top: page * 400 - f.sdtWin.scrollEl.scrollTop }),
+  };
+  f.state.marks = {
+    a: { pageIndex: 2, ratio: 0.5 },
+    b: { pageIndex: 0, ratio: 0.5 },
+  };
+  z._syncReaderPdfViewListeners(f.reader, f.state);
+  f.sdtWin.scrollEl.scrollTop = 200;
+  fire(f.sdtWin, '`');
+  fire(f.sdtWin, 'a');
+  assert.deepEqual(f.sdtWin.scrollEl.calls, [['to', 0, 1000]]);
+  assert.match(f.state._lastStatus, /→ mark a/);
+
+  await z._activateReaderMarksExplorer(f.state, f.reader, f.sdtWin, 'a');
+  assert.deepEqual(f.sdtWin.scrollEl.calls.at(-1), ['to', 0, 1000]);
+  assert.equal(f.sdtWin.scrollEl.calls.length, 2);
+  assert.equal(await z._reflowTraverseBookmarks(f.state, f.reader, f.sdtWin, 1), true);
+  assert.deepEqual(f.sdtWin.scrollEl.calls.at(-1), ['to', 0, 1000]);
+  assert.equal(f.sdtWin.scrollEl.calls.length, 3);
+  assert.deepEqual(f.state.marks.a, { pageIndex: 2, ratio: 0.5 });
+
+  assert.equal(await z._jumpMark(f.state, f.reader, f.sdtWin, 'b'), false);
+  assert.equal(f.sdtWin.scrollEl.calls.length, 3);
+  assert.match(f.state._lastStatus, /Cannot locate mark b/);
+});
+
 check('Reflow annotation mapping creates native annotations from the SDT view', async () => {
   const r = reflowFixture();
   const navigateCalls = [];
@@ -856,12 +1011,18 @@ check('Reflow annotation mapping creates native annotations from the SDT view', 
     _iframeWindow: r.win,
     getAnnotationFromRange(range, type) {
       assert.equal(type, 'highlight');
-      assert.equal(range.toString(), 'alpha');
-      return {
+      const annotation = {
         position: { pageIndex: 2, rects: [[10, 20, 30, 40]] },
         sortIndex: '00002|000000|00010',
         pageLabel: 'iii',
       };
+      if (range.endContainer === r.nodeC) {
+        assert.equal(range.toString(), 'gamma deltaOne.');
+        annotation.text = 'gamma delta\n\nOne.';
+      } else {
+        assert.equal(range.toString(), 'alpha');
+      }
+      return annotation;
     },
     navigate(location) { navigateCalls.push(location); return Promise.resolve(); },
   };
@@ -903,6 +1064,11 @@ check('Reflow annotation mapping creates native annotations from the SDT view', 
     assert.equal(saved[0].annotationPosition,
       JSON.stringify({ pageIndex: 2, rects: [[10, 20, 30, 40]] }));
     assert.equal(state.lastAnnotationKey, 'ANNOTKEY');
+
+    r.selection.setBaseAndExtent(r.nodeB, 0, r.nodeC, 4);
+    await z._createAnnotationFromReadingSelection(state, reader, r.win, 'underline', '#ffd400');
+    assert.equal(saved.length, 2);
+    assert.equal(saved[1].annotationText, 'gamma delta One.');
 
     r.selection.setBaseAndExtent(r.nodeA, 0, r.nodeA, 5);
     assert.equal(z._navigateToAnnotationKey(state, reader,

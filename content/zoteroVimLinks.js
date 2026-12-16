@@ -122,6 +122,55 @@ Object.assign(ZoteroVim, {
     return references;
   },
 
+  /** Read Gecko's wrapped character data once per page, then query only nearby rows. */
+  _readerCitationRows(ui, index) {
+    const chars = ui.view._pdfPages?.[index]?.chars;
+    const cached = ui.citationRows?.get(chars);
+    if (cached && cached.length === chars.length) return cached.rows;
+    const rows = new Map();
+    for (const char of chars || []) {
+      const rect = char.rect;
+      if (!rect || char.ignorable) continue;
+      const x = (rect[0] + rect[2]) / 2;
+      const y = (rect[1] + rect[3]) / 2;
+      const band = Math.floor(y / 16);
+      if (!rows.has(band)) rows.set(band, []);
+      rows.get(band).push({ x, y, value: (char.c || '') + (char.spaceAfter ? ' ' : '') });
+    }
+    if (chars?.length) ui.citationRows?.set(chars, { length: chars.length, rows });
+    return rows;
+  },
+
+  _readerCitationLabel(source, rows) {
+    let before = '', label = '';
+    const [left, bottom, , top] = source.rects[0];
+    const bands = new Set();
+    for (const [, low, , high] of source.rects) {
+      if (high - low > 2048) return null;
+      const first = Math.floor(low / 16);
+      const last = Math.floor(high / 16);
+      if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return null;
+      for (let band = last; band >= first; band--) bands.add(band);
+    }
+    for (const band of bands) {
+      for (const { x, y, value } of rows.get(band) || []) {
+        if (source.rects.some(([l, b, r, t]) => x >= l && x <= r && y >= b && y <= t)) {
+          label += value;
+        } else if (y >= bottom && y <= top && x < left && x > left - 90) {
+          before += value;
+        }
+      }
+    }
+    label = label.trim();
+    if (/(?:\b(?:fig(?:ure)?s?|tables?|eq(?:uation)?s?|sections?|sec|chapters?|appendix|algorithms?|theorems?)\.?|图|表|式|§)\s*\(?$/iu.test(before)
+        || /^(?:fig(?:ure)?s?|tables?|eq(?:uation)?s?|sections?|sec|appendix)\b/iu.test(label)) {
+      return '';
+    }
+    if (/^(?:chapter|algorithm|theorem|proof|supplement|图|表|式)/iu.test(label)) return '';
+    // An unreadable source can still be a citation. Only known cross-references jump directly.
+    return label || null;
+  },
+
   /** Prefer Zotero's overlay targets, including its inferred citation links. */
   _readerNativeLinkTargets(ui, index) {
     const overlays = ui.view._pdfPages?.[index]?.overlays;
@@ -156,14 +205,28 @@ Object.assign(ZoteroVim, {
     });
     const other = result.filter(target => !target.references
       && (!target.position || !coversCitation(target)));
+    let rows;
+    const byPage = new Map();
     for (const target of other) {
       if (!target.position) continue;
-      const destOverlays = ui.view._pdfPages?.[target.position.pageIndex]?.overlays || [];
-      const nearby = Array.from(destOverlays)
-        .filter(overlay => overlay.type === 'reference')
-        .flatMap(overlay => this._readerCitationReferences(overlay, ui.pdfDoc.numPages));
-      const ref = this._readerReferenceAt(target.position, [...references, ...nearby]);
+      const page = target.position.pageIndex;
+      if (!byPage.has(page)) {
+        const nearby = references.filter(ref => ref.position.pageIndex === page);
+        for (const overlay of ui.view._pdfPages?.[page]?.overlays || []) {
+          if (overlay.type === 'reference') {
+            nearby.push(...this._readerCitationReferences(overlay, ui.pdfDoc.numPages));
+          }
+        }
+        byPage.set(page, nearby);
+      }
+      const ref = this._readerReferenceAt(target.position, byPage.get(page));
       if (ref) target.references = [ref];
+      else {
+        rows ||= this._readerCitationRows(ui, index);
+        const label = this._readerCitationLabel(target.source, rows);
+        target.citationLabel = label ?? (ui.zh ? '第 ' + (target.position.pageIndex + 1) + ' 页'
+          : 'p. ' + (target.position.pageIndex + 1));
+      }
     }
     return [...groups, ...other];
   },
@@ -175,7 +238,7 @@ Object.assign(ZoteroVim, {
     return samePage.find(ref => this._readerLinkPositionKey(ref.position) === key)
       || samePage.find(ref => position.rects.some(([x1, y1, x2, y2]) =>
         ref.position.rects.some(([left, bottom, right, top]) =>
-          x1 < right && x2 > left && y1 < top && y2 > bottom)));
+          x1 <= right && x2 >= left && y1 <= top && y2 >= bottom)));
   },
 
   /** Older views or pages whose overlay data is still loading can use authored PDF links. */
@@ -185,6 +248,7 @@ Object.assign(ZoteroVim, {
     const annotations = await page.getAnnotations(Components.utils.cloneInto({
       intent: 'display',
     }, ui.pdfWin));
+    let rows;
     const result = [];
     for (const annotation of annotations || []) {
       if (annotation?.subtype !== 'Link' || annotation.hidden) continue;
@@ -195,7 +259,13 @@ Object.assign(ZoteroVim, {
       if ((typeof dest === 'string' && dest) || (Array.isArray(dest) && dest.length >= 2)) {
         // Explicit bibliography destinations can still be previewed before Zotero parses the page.
         const reference = typeof dest === 'string' && /^(?:cite[.:_-]|bib(?:[.:_-]|\d))/iu.test(dest);
-        result.push({ source, dest, text: reference ? dest : '' });
+        rows ||= this._readerCitationRows(ui, index);
+        const label = this._readerCitationLabel(source, rows);
+        const crossReference = typeof dest === 'string'
+          && /^(?:fig(?:ure)?|tab(?:le)?|eq(?:uation)?|sec(?:tion)?|chapter)[.:_-]/iu.test(dest);
+        const fallback = typeof dest === 'string' ? dest : (ui.zh ? '文内链接' : 'Internal link');
+        const citationLabel = reference ? label || dest : crossReference ? '' : label ?? fallback;
+        result.push({ source, dest, citationLabel });
       } else {
         const url = this._readerLinkURL(annotation.url);
         if (url) result.push({ source, url });
@@ -338,6 +408,8 @@ Object.assign(ZoteroVim, {
     const win = reader._window || reader._iframe?.ownerDocument?.defaultView;
     const ui = { reader, view, win, pdfWin, doc: pdfWin.document, viewer: app.pdfViewer,
       pdfDoc: app.pdfDocument, tabID: win?.Zotero_Tabs?.selectedID, badges: [], prefix: '', zh };
+    state._citationRows ||= new WeakMap();
+    ui.citationRows = state._citationRows;
     state._readerLinkHints = ui;
     try {
       this._stopSmoothHoldScroll(state, pdfWin);
@@ -442,7 +514,7 @@ Object.assign(ZoteroVim, {
   },
 
   _readerLinkHasPreview(target) {
-    return !!(target.references || target.url || target.text);
+    return !!(target.references || target.url || target.text || target.citationLabel);
   },
 
   _readerLinkSourceVisible(ui, target) {
@@ -589,7 +661,7 @@ Object.assign(ZoteroVim, {
         + 'scrollbar-width:thin;scrollbar-color:var(--zv-theme-border, #585b70) transparent;';
       const entries = target.references?.map(ref => ({ text: ref.text,
         target: { source: target.source, position: ref.position } }))
-        || [{ text: target.text || target.url, target }];
+        || [{ text: target.text || target.url || target.citationLabel, target }];
       // Reserve Y as an initial key so yy cannot collide with an entry label.
       const labels = entries.length > 1 ? this._flashLabels(entries.length, new Set(['Y'])) : [''];
       const choices = entries.map((entry, i) => {
@@ -609,7 +681,7 @@ Object.assign(ZoteroVim, {
         if (labels[i]) row.appendChild(badge);
         row.appendChild(text);
         list.appendChild(row);
-        return { ...entry, label: labels[i], el: row, prefixEl, restEl };
+        return { ...entry, label: labels[i], el: row, prefixEl, restEl, textEl: text };
       });
       const footer = doc.createElement('div');
       footer.setAttribute('aria-live', 'polite');
@@ -620,11 +692,53 @@ Object.assign(ZoteroVim, {
       doc.body.appendChild(el);
       ui.prefix = '';
       ui.linkPreview = { el, choices, footer, target, selected: null, marked: new Set() };
+      if (target.citationLabel) {
+        this._loadReaderCitationPreview(state, ui, ui.linkPreview);
+      }
       this._updateReaderLinkPreviewFooter(ui);
       for (const badge of ui.badges) badge.el.hidden = true;
     } catch (e) {
       this._closeReaderLinkHints(state);
       Zotero.debug('[ZoteroVim] open link preview: ' + e);
+    }
+  },
+
+  /** Fetch only the selected destination, leaving the original link intact for Enter. */
+  async _loadReaderCitationPreview(state, ui, preview) {
+    try {
+      const { target } = preview;
+      const position = target.position;
+      const anchor = position
+        ? { pageIndex: position.pageIndex, left: position.rects[0][0], top: position.rects[0][3] }
+        : await this._readerOutlineHeadingPosition(target, ui.pdfDoc);
+      if (!Number.isInteger(anchor.pageIndex) || !Number.isFinite(anchor.top)) return;
+      const page = await this._readerPdfPage(ui.pdfDoc, anchor.pageIndex);
+      const data = await page.getTextContent();
+      if (ui.linkPreview !== preview || !this._readerLinkHintsCurrent(state, ui)) return;
+      const lines = this._readerPdfTextLines(data.items);
+      let first, distance = Infinity;
+      for (const line of lines) {
+        const dx = Number.isFinite(anchor.left) ? Math.abs(line.x - anchor.left) : 0;
+        const dy = Math.abs(line.y + line.height - anchor.top);
+        if (dy > 3 * line.height || dy + dx * 0.2 >= distance) continue;
+        first = line;
+        distance = dy + dx * 0.2;
+      }
+      if (!first) return;
+      const parts = [first.text];
+      let previous = first;
+      for (const line of lines.slice(lines.indexOf(first) + 1)) {
+        if (Math.abs(line.x - first.x) > first.height * 4 || line.y >= previous.y) continue;
+        if (previous.y - line.y > first.height * 1.8 || parts.length >= 8
+            || /^(?:\[\d+\]|\d+[.)]\s)/u.test(line.text)) break;
+        parts.push(line.text);
+        previous = line;
+      }
+      const choice = preview.choices[0];
+      choice.text = parts.join(' ');
+      choice.textEl.textContent = choice.text;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] citation preview: ' + e);
     }
   },
 

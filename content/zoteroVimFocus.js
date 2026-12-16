@@ -77,8 +77,7 @@ Object.assign(ZoteroVim, {
     if (reader._iframeWindow?.document) {
       wanted.set(reader._iframeWindow.document, { kind: 'reader', win: reader._iframeWindow });
     }
-    for (const view of [reader._internalReader?._primaryView, reader._internalReader?._secondaryView]) {
-      const pdfWin = view?._iframeWindow;
+    for (const { win: pdfWin } of this._readerActiveViews(reader)) {
       if (pdfWin?.document) wanted.set(pdfWin.document, { kind: 'pdf', win: pdfWin });
     }
     if (cue.note) wanted.set(noteWin.document, { kind: 'note', win: noteWin });
@@ -134,8 +133,7 @@ Object.assign(ZoteroVim, {
   /** Resolve a native PDF iframe element without trusting arbitrary child frames. */
   _readerFocusCuePdfFrameWindow(state, frame) {
     if (!frame) return null;
-    const ir = state.reader?._internalReader;
-    for (const view of [ir?._primaryView, ir?._secondaryView]) {
+    for (const view of this._readerAllViews(state.reader)) {
       const win = view?._iframeWindow;
       if (!win) continue;
       try {
@@ -240,7 +238,7 @@ Object.assign(ZoteroVim, {
     }
     if (!inReader) return;
     const ir = reader._internalReader;
-    const preferred = pending.role === 'secondary' ? ir?._secondaryView : ir?._primaryView;
+    const preferred = this._readerSplitView(reader, pending.role !== 'secondary');
     const target = preferred?._iframeWindow || ir?._primaryView?._iframeWindow;
     if (target && regions.get(target.document)?.kind === 'pdf') {
       this._setReaderFocusCueOwner(state, 'pdf', target);
@@ -440,11 +438,9 @@ Object.assign(ZoteroVim, {
     } else {
       state._readerSplitFocus = null;
     }
-    const ir = state.reader?._internalReader;
-    const role = ['pdf', 'outline'].includes(kind)
-      ? (ir?._secondaryView?._iframeWindow
-        && this._sameReaderFocusWindow(win, ir._secondaryView._iframeWindow)
-        ? 'secondary' : 'primary') : null;
+    const split = ['pdf', 'outline'].includes(kind)
+      ? this._readerSplitForWindow(state.reader, win) : null;
+    const role = split ? (split.primary ? 'primary' : 'secondary') : null;
     cue.owner = kind ? { kind, win, doc: win?.document, role } : null;
     cue.pendingRecovery = null;
     this._queueReaderFocusCue(state);
@@ -483,7 +479,7 @@ Object.assign(ZoteroVim, {
       box.bottom = Math.min(viewport.height, box.bottom);
       if (box.right <= box.left || box.bottom <= box.top) return null;
       if (this._sameReaderFocusWindow(win, targetWin)) return box;
-      const view = [reader._internalReader?._primaryView, reader._internalReader?._secondaryView]
+      const view = this._readerAllViews(reader)
         .find(candidate => this._sameReaderFocusWindow(candidate?._iframeWindow, win));
       const frame = view?._iframe || win.frameElement
         || (this._sameReaderFocusWindow(win, reader._iframeWindow) ? reader._iframe : null);
@@ -523,8 +519,7 @@ Object.assign(ZoteroVim, {
       if (!this._readerOutlineExplorerFocused(state, win)) { hide(); return; }
       rect = surface.getBoundingClientRect();
     } else if (owner.kind === 'pdf') {
-      const ir = reader._internalReader;
-      if (![ir?._primaryView, ir?._secondaryView].some(view => view?._iframeWindow === win)) {
+      if (!this._readerAllViews(reader).some(view => view?._iframeWindow === win)) {
         hide(); return;
       }
       const viewport = this._readerFocusViewport(win);

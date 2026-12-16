@@ -221,10 +221,8 @@ Object.assign(ZoteroVim, {
 
   _readerHistoryView(reader, pdfWin) {
     const ir = reader?._internalReader;
-    for (const [view, primary] of [[ir?._primaryView, true], [ir?._secondaryView, false]]) {
-      if (!view || view._iframeWindow !== pdfWin) continue;
-      return typeof ir._getActiveView === 'function' ? ir._getActiveView(primary) : view;
-    }
+    const split = this._readerSplitForWindow(reader, pdfWin);
+    if (split?.view) return split.view;
     return ir?._lastView || ir || null;
   },
 
@@ -266,12 +264,8 @@ Object.assign(ZoteroVim, {
     const method = forward ? 'navigateForward' : 'navigateBack';
     const capability = forward ? 'canNavigateForward' : 'canNavigateBack';
     let target = this._readerHistoryView(reader, pdfWin);
-    let statsKey = null;
-    for (const [view, primary] of [[ir?._primaryView, true], [ir?._secondaryView, false]]) {
-      if (!view || view._iframeWindow !== pdfWin) continue;
-      statsKey = primary ? 'primaryViewStats' : 'secondaryViewStats';
-      break;
-    }
+    const split = this._readerSplitForWindow(reader, pdfWin);
+    const statsKey = split ? (split.primary ? 'primaryViewStats' : 'secondaryViewStats') : null;
     if (typeof target?.[method] !== 'function') {
       this._showStatus(state, '✗ Reading history unavailable', 1500);
       return;
@@ -5943,7 +5937,9 @@ Object.assign(ZoteroVim, {
 
       const input = popup.querySelector('input[type="text"]');
       const ir = reader._internalReader;
-      const view = popup.closest('.secondary-view') ? ir?._secondaryView : ir?._primaryView;
+      const secondary = !!popup.closest('.secondary-view');
+      const view = this._readerSplitView(reader, !secondary)
+        || (secondary ? ir?._secondaryView : ir?._primaryView);
       const pdfWin = view?._iframeWindow || this._activeReaderPdfWin(reader, fallbackWin);
       if (active === input && key === 'enter') {
         // Let Zotero finish its search before returning to document shortcuts.
@@ -6027,6 +6023,10 @@ Object.assign(ZoteroVim, {
   _viewHasPageNav(reader) {
     try {
       const ir = reader?._internalReader;
+      for (const primary of [true, false]) {
+        const view = this._readerSplitView(reader, primary);
+        if (typeof view?.navigateToNextPage === 'function') return true;
+      }
       const view = ir?._lastView || ir?._primaryView;
       return typeof view?.navigateToNextPage === 'function';
     } catch (_) { return true; }

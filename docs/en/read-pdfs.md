@@ -84,8 +84,10 @@ Press `f` to show letter hints, then type a hint to apply the theme.
 Press `Esc` to close the popup. To change the colors of Vim Plus panels
 and hints, use [Vim Plus settings](shortcuts.md#run-commands-and-open-settings-from-the-keyboard).
 
-## Read EPUBs and snapshots
+## Read EPUBs, snapshots, and PDF Reading Mode
 
-Click inside an EPUB or web snapshot to scroll with `j` / `k`. Use `/` and
-`n` / `N` to search, or `gg` / `G` to go to the beginning or end. The
-keyboard text-selection and annotation workflows in this guide apply to PDFs.
+Click inside an EPUB, web snapshot, or Zotero 10 PDF Reading Mode to scroll
+with `j` / `k`. Use `/` and `n` / `N` to search, `gg` / `G` to go to the
+beginning or end (first or last page in PDF Reading Mode), or marks to return
+to a position. The keyboard text-selection and annotation workflows in this
+guide apply to PDFs; Visual and Cursor mode are unavailable in PDF Reading Mode.

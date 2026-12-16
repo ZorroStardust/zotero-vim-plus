@@ -751,7 +751,9 @@ Object.assign(ZoteroVim, {
       state._readerSplitFocus = null;
       return;
     }
-    const view = request.role === 'secondary' ? ir?._secondaryView : ir?._primaryView;
+    const secondary = request.role === 'secondary';
+    const view = this._readerSplitView(reader, !secondary)
+      || (secondary ? ir?._secondaryView : ir?._primaryView);
     if (!view) return;
     if (request.view && request.view !== view) {
       state._readerSplitFocus = null;
@@ -3804,8 +3806,10 @@ Object.assign(ZoteroVim, {
       return;
     }
 
-    const primaryWin = ir._primaryView?._iframeWindow || pdfWin;
-    const secondaryWin = ir._secondaryView?._iframeWindow;
+    const primaryWin = this._readerSplitView(reader, true)?._iframeWindow
+      || ir._primaryView?._iframeWindow || pdfWin;
+    const secondaryWin = this._readerSplitView(reader, false)?._iframeWindow
+      || ir._secondaryView?._iframeWindow;
     if (!primaryWin || !secondaryWin) {
       this._showStatus(state, '✗ split view unavailable', 1400);
       return;

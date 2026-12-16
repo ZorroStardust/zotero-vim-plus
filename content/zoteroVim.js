@@ -748,6 +748,9 @@ var ZoteroVim = {
     let pdfWin;
     try { pdfWin = reader._internalReader?._primaryView?._iframeWindow; } catch (_) {}
     if (!pdfWin) {
+      try { pdfWin = this._readerActiveWindows(reader)[0] || null; } catch (_) {}
+    }
+    if (!pdfWin) {
       setTimeout(() => this._waitAndInject(reader, attempts + 1), 100);
       return;
     }
@@ -758,6 +761,8 @@ var ZoteroVim = {
     const instanceID = reader._instanceID;
     Zotero.debug('[ZoteroVim] Injecting into reader ' + instanceID);
     try { zvLogFile('inject reader ' + instanceID + ' itemID=' + (reader.itemID || '?')); } catch (_) {}
+    let activePdfWin = pdfWin;
+    try { activePdfWin = this._readerSplitView(reader, true)?._iframeWindow || pdfWin; } catch (_) {}
 
     const state = {
       mode: 'normal',
@@ -825,7 +830,7 @@ var ZoteroVim = {
       _outlinePicker: null,
       _focusCue: null,
       _readerSplitFocus: null,
-      activePdfWin: pdfWin,
+      activePdfWin: activePdfWin,
       _pdfViewHandlers: new Map(),
       _pdfViewSyncTimer: null,
       _readerHistoryPending: null,
@@ -952,12 +957,88 @@ var ZoteroVim = {
     };
   },
 
+  /**
+   * Resolve the active view for one reader split. Zotero 10 Reading Mode
+   * creates an SDT overlay above the hidden base PDF view; _getActiveView()
+   * reports the overlay, while older Zotero versions only have the base view.
+   */
+  _readerSplitView(reader, primary) {
+    const ir = reader?._internalReader;
+    if (!ir) return null;
+    try {
+      if (typeof ir._getActiveView === 'function') {
+        const view = ir._getActiveView(primary);
+        if (view) return view;
+      }
+    } catch (_) {}
+    return (primary ? ir._primarySDTView : ir._secondarySDTView)
+      || (primary ? ir._primaryView : ir._secondaryView);
+  },
+
+  /** Active view objects and iframe windows for both reader splits. */
+  _readerActiveViews(reader) {
+    const entries = [];
+    for (const primary of [true, false]) {
+      const view = this._readerSplitView(reader, primary);
+      if (view?._iframeWindow) entries.push({ primary, view, win: view._iframeWindow });
+    }
+    return entries;
+  },
+
+  _readerActiveWindows(reader) {
+    return this._readerActiveViews(reader).map(entry => entry.win);
+  },
+
+  /** All instantiated reader views, including hidden base and SDT overlays. */
+  _readerAllViews(reader) {
+    const ir = reader?._internalReader;
+    if (!ir) return [];
+    const views = [];
+    const seen = new Set();
+    const add = view => {
+      if (!view) return;
+      const key = view._iframeWindow || view;
+      if (seen.has(key)) return;
+      seen.add(key);
+      views.push(view);
+    };
+    for (const primary of [true, false]) {
+      add(this._readerSplitView(reader, primary));
+      add(primary ? ir._primaryView : ir._secondaryView);
+      add(primary ? ir._primarySDTView : ir._secondarySDTView);
+    }
+    return views;
+  },
+
+  /** Split owning a view window, preferring the active view (SDT overlay). */
+  _readerSplitForWindow(reader, win) {
+    if (!win) return null;
+    const ir = reader?._internalReader;
+    for (const primary of [true, false]) {
+      const active = this._readerSplitView(reader, primary);
+      const base = primary ? ir?._primaryView : ir?._secondaryView;
+      if (active?._iframeWindow === win) return { primary, view: active };
+      if (base?._iframeWindow === win) return { primary, view: active || base };
+    }
+    return null;
+  },
+
+  _isReaderSdtWindow(reader, win) {
+    const ir = reader?._internalReader;
+    if (!ir || !win) return false;
+    return ir._primarySDTView?._iframeWindow === win
+      || ir._secondarySDTView?._iframeWindow === win;
+  },
+
   _activeReaderPdfWin(reader, fallback = null) {
     const focusedWin = Services.focus?.focusedWindow;
-    const primaryWin = reader?._internalReader?._primaryView?._iframeWindow || fallback;
-    const secondaryWin = reader?._internalReader?._secondaryView?._iframeWindow;
-    if (focusedWin === secondaryWin) return secondaryWin;
-    if (focusedWin === primaryWin) return primaryWin;
+    const ir = reader?._internalReader;
+    const primaryWin = this._readerSplitView(reader, true)?._iframeWindow
+      || ir?._primaryView?._iframeWindow || fallback;
+    const secondaryWin = this._readerSplitView(reader, false)?._iframeWindow
+      || ir?._secondaryView?._iframeWindow;
+    if (secondaryWin && focusedWin === secondaryWin) return secondaryWin;
+    if (primaryWin && focusedWin === primaryWin) return primaryWin;
     return primaryWin || secondaryWin || fallback;
   },
 
@@ -1037,12 +1118,21 @@ var ZoteroVim = {
       this._closeReaderLinkHints(state);
     }
 
-    const primaryWin = reader?._internalReader?._primaryView?._iframeWindow;
-    const secondaryWin = reader?._internalReader?._secondaryView?._iframeWindow;
-    const wantedWins = [primaryWin, secondaryWin].filter(Boolean);
+    let wantedWins = this._readerActiveWindows(reader);
+    if (!wantedWins.length) {
+      const primaryWin = reader?._internalReader?._primaryView?._iframeWindow;
+      const secondaryWin = reader?._internalReader?._secondaryView?._iframeWindow;
+      wantedWins = [primaryWin, secondaryWin].filter(Boolean);
+    }
 
-    if (state.activePdfWin && !wantedWins.includes(state.activePdfWin)) {
-      state.activePdfWin = primaryWin || secondaryWin || null;
+    const activeSplit = this._readerSplitForWindow(reader, state.activePdfWin);
+    if (activeSplit) state._activePanePrimary = activeSplit.primary;
+    if (!state.activePdfWin || !wantedWins.includes(state.activePdfWin)) {
+      const preferred = activeSplit || this._readerActiveViews(reader)
+        .find(entry => entry.primary === state._activePanePrimary);
+      const replacement = preferred?.view?._iframeWindow;
+      state.activePdfWin = replacement && wantedWins.includes(replacement)
+        ? replacement : (wantedWins[0] || null);
     }
 
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
@@ -1067,7 +1157,10 @@ var ZoteroVim = {
         viewWin.document.removeEventListener('pointerdown', handlers.pointerdown, true);
         viewWin.document.removeEventListener('copy', handlers.copy, true);
       } catch (_) {}
-      try { handlers.scrollEl?.removeEventListener('scroll', handlers.scroll, { passive: true }); } catch (_) {}
+      try {
+        (handlers.scrollTarget || handlers.scrollEl)
+          ?.removeEventListener('scroll', handlers.scroll, { passive: true });
+      } catch (_) {}
       state._pdfViewHandlers.delete(viewWin);
     }
 
@@ -1145,9 +1238,16 @@ var ZoteroVim = {
       } catch (_) {}
       try { viewWin.addEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
       try {
-        handlers.scrollEl = viewWin.document.getElementById('viewerContainer')
+        const scrollEl = viewWin.document.getElementById('viewerContainer')
           || viewWin.document.querySelector('.pdfViewer');
-        handlers.scrollEl?.addEventListener('scroll', handlers.scroll, { passive: true });
+        // PDF.js scrolls #viewerContainer; reflowable views (EPUB, Reading
+        // Mode SDT) scroll the iframe document itself.
+        const scrollTarget = scrollEl
+          || ((viewWin.document.scrollingElement || viewWin.document.documentElement)
+            ? viewWin.document : null);
+        handlers.scrollEl = scrollEl;
+        handlers.scrollTarget = scrollTarget;
+        scrollTarget?.addEventListener('scroll', handlers.scroll, { passive: true });
       } catch (_) {}
 
       state._pdfViewHandlers.set(viewWin, handlers);
@@ -1192,8 +1292,12 @@ var ZoteroVim = {
    */
   _patchReaderKeyForwarding(reader, state) {
     try {
-      const internal = reader?._internalReader;
-      const views = [internal?._primaryView, internal?._secondaryView];
+      const views = this._readerAllViews(reader);
+      if (!views.length) {
+        const internal = reader?._internalReader;
+        if (internal?._primaryView) views.push(internal._primaryView);
+        if (internal?._secondaryView) views.push(internal._secondaryView);
+      }
       for (let view of views) {
         if (!view) continue;
         // Work on the raw content object — assignments through an Xray would
@@ -1207,21 +1311,32 @@ var ZoteroVim = {
         // replaces _onKeyDown on a live view, and view recreation is handled
         // by the per-view patch map.
         if (patches.has(view)) continue;
-        if (typeof view._onKeyDown !== 'function') continue;
+        // PDFView stores the forwarder as its own _onKeyDown method. DOMView
+        // views (Reading Mode SDT, EPUB, snapshots) invoke options.onKeyDown
+        // directly through _options, so patch that callback instead.
+        let target = view;
+        let prop = '_onKeyDown';
+        if (typeof view._onKeyDown !== 'function') {
+          const options = view._options;
+          if (!options || typeof options.onKeyDown !== 'function') continue;
+          target = options;
+          prop = 'onKeyDown';
+        }
+        const orig = target[prop];
+        if (typeof orig !== 'function') continue;
         const zv = this;
-        const orig = view._onKeyDown;
         const wrapperFn = function (event) {
           try {
             // A native reader.html editor has DOM focus — keep Zotero's own
             // shortcut handling quiet too (OS focus may still sit in this
-            // PDF window), so the keystroke never reaches the KeyboardManager.
+            // view window), so the keystroke never reaches the KeyboardManager.
             if (zv._nativeEditableFocused(reader)) return;
             const keyStr = zv._keyString(event);
             const pdfWin = view._iframeWindow;
             if (zv._readerOutlineZoomKey(event, state, pdfWin)
                 || zv._readerConsumesKey(state, keyStr, pdfWin)) return;
           } catch (_) {}
-          return orig.call(view, event);
+          return orig.call(target, event);
         };
         let exported;
         try {
@@ -1231,8 +1346,8 @@ var ZoteroVim = {
         } catch (_) {
           exported = wrapperFn;
         }
-        view._onKeyDown = exported;
-        patches.set(view, { orig, exported });
+        try { target[prop] = exported; } catch (_) { continue; }
+        patches.set(view, { orig, exported, target, prop });
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _patchReaderKeyForwarding error: ' + e);
@@ -1310,8 +1425,10 @@ var ZoteroVim = {
       if (patches) {
         for (const [view, patch] of patches) {
           try {
-            if (view && patch && typeof patch.orig === 'function'
-              && typeof view._onKeyDown === 'function') {
+            if (!patch || typeof patch.orig !== 'function') continue;
+            if (patch.target && patch.prop) {
+              patch.target[patch.prop] = patch.orig;
+            } else if (view && typeof view._onKeyDown === 'function') {
               view._onKeyDown = patch.orig;
             }
           } catch (_) {}
@@ -1510,13 +1627,13 @@ var ZoteroVim = {
     const ui = state?._spacekeys;
     if (!ui) return;
     const views = state.reader?._internalReader;
+    const activeWindows = views ? this._readerActiveWindows(state.reader) : null;
     if (!this.getPref('spacekeys.enabled', true) || ui.sourceWin?.closed
         || (ui.annotationKey !== undefined
           && (this._annotationStyleTarget?.(state, state.reader)?.key ?? null) !== ui.annotationKey)
         || ui.tabID !== ui.win?.Zotero_Tabs?.selectedID
         || (ui.source === 'note' && state._contextNoteEditorWin !== ui.sourceWin)
-        || (views && ![views._primaryView?._iframeWindow,
-          views._secondaryView?._iframeWindow].includes(ui.sourceWin))) {
+        || (activeWindows && !activeWindows.includes(ui.sourceWin))) {
       this._cancelSpacekeys(state);
     }
   },
@@ -1766,7 +1883,8 @@ var ZoteroVim = {
     if (state._translationPopup && mode !== state.mode) {
       this._closeTranslationPopup(state, false);
     }
-    if (mode !== 'normal') this._stopSmoothHoldScroll(state, state.pdfWin);
+    const viewWin = state.activePdfWin || state.pdfWin;
+    if (mode !== 'normal') this._stopSmoothHoldScroll(state, viewWin);
     // Leaving insert mode invalidates any insert session that is still being
     // prepared asynchronously, so an Esc during annotation-item resolution
     // cannot make the comment overlay reappear afterwards.
@@ -1783,14 +1901,14 @@ var ZoteroVim = {
     state.keyBuffer = '';
     clearTimeout(state.keyTimeout);
     state.keyTimeout = null;
-    if (state.hintMode) this._clearVisualHints(state, state.pdfWin);
+    if (state.hintMode) this._clearVisualHints(state, viewWin);
     // Remove visual cursor whenever leaving visual mode.
-    if (mode !== 'visual' && state.pdfWin) {
+    if (mode !== 'visual' && viewWin) {
       try {
-        for (const el of state.pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove();
+        for (const el of viewWin.document.querySelectorAll('[data-zv-cursor]')) el.remove();
       } catch (_) {}
     }
-    if (mode === 'cursor') this._ensureCursorCaret(state, state.pdfWin);
+    if (mode === 'cursor') this._ensureCursorCaret(state, viewWin);
     this._updateIndicator(state);
   },
 
@@ -2070,6 +2188,10 @@ var ZoteroVim = {
       this._clearOrderedReaderVisual(state);
     }
     state.activePdfWin = pdfWin || state.activePdfWin;
+    if (state.activePdfWin) {
+      const split = this._readerSplitForWindow(reader, state.activePdfWin);
+      if (split) state._activePanePrimary = split.primary;
+    }
 
     // Leave native controls in reader.html in charge of their own keys.
     if (this._nativeEditableFocused(reader)) {
@@ -2859,10 +2981,22 @@ var ZoteroVim = {
           break;
 
         case 'enterVisual':
-          if (this.isModeEnabled('visual')) this._enterVisualMode(state, pdfWin);
+          if (!this.isModeEnabled('visual')) break;
+          if (this._isReaderSdtWindow(reader, pdfWin)) {
+            this._showStatus(state, this._isZhLocale()
+              ? '✗ 可视模式仅支持 PDF' : '✗ Visual mode is only available in PDFs', 1500);
+            break;
+          }
+          this._enterVisualMode(state, pdfWin);
           break;
         case 'enterCursor':
-          if (this.isModeEnabled('cursor')) this._enterCursorMode(state, pdfWin);
+          if (!this.isModeEnabled('cursor')) break;
+          if (this._isReaderSdtWindow(reader, pdfWin)) {
+            this._showStatus(state, this._isZhLocale()
+              ? '✗ 光标模式仅支持 PDF' : '✗ Cursor mode is only available in PDFs', 1500);
+            break;
+          }
+          this._enterCursorMode(state, pdfWin);
           break;
         case 'flashCursor':
         case 'flashVisual': {

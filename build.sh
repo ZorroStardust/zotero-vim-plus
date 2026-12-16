@@ -36,6 +36,7 @@ if command -v node >/dev/null 2>&1; then
   node tools/check-reader-outline-picker.js
   node tools/check-reader-focus.js
   node tools/check-reader-history.js
+  node tools/check-reader-reading-mode.js
   node tools/check-reader-layout.js
   node tools/check-reader-text.js
   node tools/check-reader-translation.js

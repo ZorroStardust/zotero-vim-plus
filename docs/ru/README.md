@@ -8,7 +8,7 @@ permalink: /ru/manual.html
 
 ## Установка и язык
 
-Скачайте [файл XPI](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi). В Zotero откройте менеджер дополнений через меню «Инструменты» и установите файл через меню с шестерёнкой. Поддерживаются Zotero 7–10. В настройках Zotero выберите русский язык в разделе **Zotero Vim Plus → Общие → Язык**.
+Скачайте [файл XPI](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi). В Zotero откройте менеджер дополнений через меню «Инструменты» и установите файл через меню с шестерёнкой. Поддерживаются Zotero 7–11. В настройках Zotero выберите русский язык в разделе **Zotero Vim Plus → Общие → Язык**.
 
 <a id="read-pdfs"></a>
 

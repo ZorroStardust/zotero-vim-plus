@@ -8,7 +8,7 @@ permalink: /es-ES/manual.html
 
 ## Instalar y configurar
 
-Descarga el [archivo XPI](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi). En Zotero, abre **Herramientas → Complementos**, haz clic en el engranaje e instala el archivo. El complemento es compatible con Zotero 7–10. Elige **Español** en **Ajustes → Zotero Vim Plus → General**.
+Descarga el [archivo XPI](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi). En Zotero, abre **Herramientas → Complementos**, haz clic en el engranaje e instala el archivo. El complemento es compatible con Zotero 7–11. Elige **Español** en **Ajustes → Zotero Vim Plus → General**.
 
 <a id="read-pdfs"></a>
 

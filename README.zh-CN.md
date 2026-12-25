@@ -6,7 +6,7 @@
 <a name="功能"></a>
 
 用 Vim 按键在 Zotero 里读论文、做批注、编辑富文本笔记。
-支持 macOS、Linux 和 Windows 上的 **Zotero 7–10**。
+支持 macOS、Linux 和 Windows 上的 **Zotero 7–11**。
 
 访问 [Zotero Vim Plus 官网](https://zorrostardust.github.io/zotero-vim-plus/zh-CN/)，可以观看演示、下载插件并浏览九种语言的使用指南。
 

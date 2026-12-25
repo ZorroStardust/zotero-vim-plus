@@ -8,7 +8,7 @@ permalink: /de/manual.html
 
 ## Installation und Sprache
 
-Lade die [XPI-Datei](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi) herunter. Öffne in Zotero über das Menü **Extras** die Add-on-Verwaltung und installiere die Datei über das Zahnradmenü. Zotero 7–10 wird unterstützt. Wähle Deutsch in den Zotero-Einstellungen unter **Zotero Vim Plus → Allgemein → Sprache**.
+Lade die [XPI-Datei](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi) herunter. Öffne in Zotero über das Menü **Extras** die Add-on-Verwaltung und installiere die Datei über das Zahnradmenü. Zotero 7–11 wird unterstützt. Wähle Deutsch in den Zotero-Einstellungen unter **Zotero Vim Plus → Allgemein → Sprache**.
 
 <a id="read-pdfs"></a>
 

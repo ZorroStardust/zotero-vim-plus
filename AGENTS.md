@@ -150,7 +150,7 @@ see [Zotero built-in shortcut conflicts (Read Aloud)](docs/development.md#zotero
 
 ## Important Constraints
 
-- **Zotero 7/8/9/10 only.** The plugin targets the Firefox Gecko runtime. Do not assume Node.js
+- **Zotero 7/8/9/10/11 only.** The plugin targets the Firefox Gecko runtime. Do not assume Node.js
   or browser APIs not available in Gecko.
 - **No external dependencies.** Do not add npm packages, CDN scripts, or external libraries.
 - **No TypeScript.** The codebase is plain JavaScript.

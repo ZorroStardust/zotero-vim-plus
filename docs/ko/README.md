@@ -8,7 +8,7 @@ permalink: /ko/manual.html
 
 ## 설치와 언어 설정
 
-[XPI 파일](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi)을 내려받습니다. Zotero의 도구 메뉴에서 플러그인 관리 창을 열고 톱니바퀴 메뉴를 통해 파일을 설치합니다. Zotero 7–10을 지원합니다. Zotero 설정의 **Zotero Vim Plus → 일반 → 언어**에서 한국어를 선택할 수 있습니다.
+[XPI 파일](https://github.com/ZorroStardust/zotero-vim-plus/releases/latest/download/zoetero-vim-plus.xpi)을 내려받습니다. Zotero의 도구 메뉴에서 플러그인 관리 창을 열고 톱니바퀴 메뉴를 통해 파일을 설치합니다. Zotero 7–11을 지원합니다. Zotero 설정의 **Zotero Vim Plus → 일반 → 언어**에서 한국어를 선택할 수 있습니다.
 
 <a id="read-pdfs"></a>
 

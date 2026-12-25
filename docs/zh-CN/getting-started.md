@@ -6,7 +6,7 @@ guide_key: getting-started
 
 [文档目录](../README.md) · [English](../en/getting-started.md)
 
-Zotero Vim Plus 支持 macOS、Linux 和 Windows 上的 Zotero 7–10。
+Zotero Vim Plus 支持 macOS、Linux 和 Windows 上的 Zotero 7–11。
 
 ## 安装
 

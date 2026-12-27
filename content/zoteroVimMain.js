@@ -2199,7 +2199,7 @@ Object.assign(ZoteroVim, {
       case 'P':
         return this._notePasteRegister(editableEl, winState, true, count);
       case 'dd': {
-        const deletedText = this._noteDeleteLines(editableEl, count);
+        const deletedText = this._noteDeleteLines(editableEl, count, win);
         if (deletedText) {
           winState._contextNoteLastYank = deletedText;
           winState._contextNoteRegisterType = 'line';
@@ -2664,8 +2664,11 @@ Object.assign(ZoteroVim, {
       if (!this._noteCopyText(text)) return false;
       this._noteSelectOffsets(snapshot, from);
     } else if (operator === 'd' || operator === 'c') {
+      if (linewise && operator === 'c' && !this._noteLineEditSafe(snapshot, from, to, win)) {
+        return false;
+      }
       if (linewise && operator === 'd') {
-        if (!this._noteDeleteLineRange(snapshot, from, to)) return false;
+        if (!this._noteDeleteLineRange(snapshot, from, to, win)) return false;
       } else if (!this._noteReplaceOffsets(snapshot, from, to)) return false;
       if (operator === 'c') {
         winState._contextNoteMode = 'insert';
@@ -3465,7 +3468,39 @@ Object.assign(ZoteroVim, {
     return { node: block.node, from: block.from, to: block.to };
   },
 
-  _noteDeleteLineRange(snapshot, from, to) {
+  /** A plain-text line register cannot recreate rich nodes, marks or block structure. */
+  _noteLineEditSafe(snapshot, from, to, win) {
+    if (snapshot.control) return true;
+    const blocks = snapshot.blocks.filter(b => b.start <= to && b.end >= from);
+    const plain = block => {
+      if (!snapshot.ctx) {
+        const el = block.element;
+        return ['P', 'DIV'].includes(el?.tagName)
+          && !el.querySelector?.(':not(br)') && !el.hasAttribute?.('style');
+      }
+      const node = block.node;
+      if (node.type.name !== 'paragraph' || block.ancestors.length > 1) return false;
+      const defaults = node.type.defaultAttrs;
+      if (Object.entries(node.attrs || {}).some(([name, value]) => defaults
+        ? value !== defaults[name]
+        : value != null && value !== false && value !== 0 && value !== 'left')) return false;
+      for (let i = 0; i < node.childCount; i++) {
+        const child = node.child(i);
+        if (!child.isText || child.marks?.length) return false;
+      }
+      return true;
+    };
+    // Non-text blocks (e.g. a horizontal rule) do not appear in the text snapshot.
+    const safe = blocks.every((block, i) => plain(block) && (!snapshot.ctx || !i
+      || blocks[i - 1].to === block.from)) && (blocks.length || (!snapshot.ctx
+      && !snapshot.editableEl.querySelector?.(':not(br)')));
+    if (!safe && win) this._mainShowStatus(win, this._isZhLocale()
+      ? '已保护富文本，请使用原生编辑器修改' : 'Rich content protected. Use the native editor.', 2400);
+    return !!safe;
+  },
+
+  _noteDeleteLineRange(snapshot, from, to, win) {
+    if (!this._noteLineEditSafe(snapshot, from, to, win)) return false;
     if (snapshot.ctx) {
       const first = snapshot.blocks.find(b => b.start === from);
       const last = snapshot.blocks.find(b => b.end === to);
@@ -3492,12 +3527,12 @@ Object.assign(ZoteroVim, {
     return this._noteReplaceOffsets(snapshot, from, to);
   },
 
-  _noteDeleteLines(editableEl, count = 1) {
+  _noteDeleteLines(editableEl, count = 1, win = null) {
     const snapshot = this._noteTextSnapshot(editableEl);
     if (!snapshot) return false;
     const { from, to } = this._noteLineSpan(snapshot, count);
     const text = snapshot.text.slice(from, to) + '\n';
-    return this._noteDeleteLineRange(snapshot, from, to) ? text : false;
+    return this._noteDeleteLineRange(snapshot, from, to, win) ? text : false;
   },
 
   _noteYankLines(editableEl, count = 1) {

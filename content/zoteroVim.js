@@ -302,11 +302,6 @@ var ZoteroVim = {
   _readerListenersRegistered: false,
   _mainWindowState: new Map(),   // win → mainWinState
 
-  // Plugin-level cache: renderTextSelectionPopup params, regardless of which
-  // reader fired them.  Used when per-reader state lookup fails.
-  _lastSelectionParams: null,
-  _lastSelectionTS: 0,
-
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   init({ id, version, rootURI }) {
@@ -320,17 +315,19 @@ var ZoteroVim = {
     Zotero.debug('[ZoteroVim] Initialized v' + version + ' on Zotero ' + (Zotero.version || '?'));
   },
 
-  shutdown() {
+  async shutdown() {
     this._unregisterOwnReaderListeners();
     for (const [, state] of this._readerState) {
       try { state.cleanup(); } catch (_) {}
     }
     this._readerState.clear();
+    this._readerJumpLists = new WeakMap();
     this._readerStateByItemID.clear();
     this._injectedReaders.clear();
-    this._lastSelectionParams = null;
     for (const win of this._windows) { this._removeFromWindow(win); }
     this._windows.clear();
+    await Promise.allSettled(this._commentWrites?.values() || []);
+    this._commentDrafts?.clear();
     Zotero.debug('[ZoteroVim] Shut down');
   },
 
@@ -353,6 +350,7 @@ var ZoteroVim = {
   removeFromWindow(win) {
     this._removeFromWindow(win);
     this._windows.delete(win);
+    this._readerJumpLists?.delete(win);
   },
 
   _removeFromWindow(win) {
@@ -652,7 +650,7 @@ var ZoteroVim = {
 
   _ensureReaderInjected(reader) {
     const id = reader?._instanceID;
-    if (!id) return false;
+    if (!id || reader._isUninitialized) return false;
     if (this._injectedReaders.has(id) || this._readerState.has(id)) return false;
     this._injectedReaders.add(id);
     this._waitAndInject(reader);
@@ -726,51 +724,21 @@ var ZoteroVim = {
     Zotero.debug('[ZoteroVim] rescan: ' + msg);
   },
 
-  /**
-   * Cache the selection params provided by Zotero for annotation creation.
-   * Uses multiple lookup strategies to find the right state, since the
-   * reader object in this event may differ from the one in renderToolbar.
-   */
+  /** Only the originating reader can reuse Zotero's selection geometry. */
   _onTextSelectionPopup(event) {
     const params = event?.params;
     if (!params?.annotation || !params?.onAddAnnotation) return;
-
     const reader = event.reader;
-    let state = null;
-
-    // Strategy 1: match by _instanceID (normal case)
+    let state;
     if (reader?._instanceID) {
       state = this._readerState.get(reader._instanceID);
+    } else if (reader?.itemID) {
+      const matches = [...this._readerState.values()].filter(s => s.reader.itemID === reader.itemID);
+      if (matches.length === 1) state = matches[0];
+    } else if (this._readerState.size === 1) {
+      state = this._readerState.values().next().value;
     }
-    // Strategy 2: match by itemID
-    if (!state && reader?.itemID) {
-      state = this._readerStateByItemID.get(reader.itemID);
-    }
-    // Strategy 3: only one reader open
-    if (!state && this._readerState.size === 1) {
-      state = [...this._readerState.values()][0];
-    }
-    // Strategy 4: find a reader in visual mode
-    if (!state) {
-      for (const [, s] of this._readerState) {
-        if (s.mode === 'visual') { state = s; break; }
-      }
-    }
-    // Strategy 5: any reader
-    if (!state && this._readerState.size > 0) {
-      state = [...this._readerState.values()][0];
-    }
-
-    // Programmatic ranges do not inherit native text-selection popup geometry.
-    if (state?._readerFlash || state?._orderedVisual) return;
-
-    // Always cache at the plugin level — this covers cases where the
-    // per-reader state lookup returns null.
-    this._lastSelectionParams = params;
-    this._lastSelectionTS = Date.now();
-    Zotero.debug('[ZoteroVim] renderTextSelectionPopup: cached params globally');
-
-    if (!state) return;
+    if (!state || state._disposed || state._readerFlash || state._orderedVisual) return;
     state.selectionParams = params;
 
     if (this.isModeEnabled('visual') && state.mode === 'normal') {
@@ -782,7 +750,7 @@ var ZoteroVim = {
 
   _waitAndInject(reader, attempts = 0) {
     const id = reader?._instanceID;
-    if (attempts > 300) {
+    if (attempts > 300 || reader._isUninitialized || !this._injectedReaders.has(id)) {
       this._injectedReaders.delete(id);
       return;
     }
@@ -905,10 +873,6 @@ var ZoteroVim = {
 
     // Force text-layer spans to be selectable and show selection highlight.
     this._injectSelectionCSS(pdfWin);
-    this._syncReaderPdfViewListeners(reader, state);
-    state._pdfViewSyncTimer = setInterval(() => {
-      this._syncReaderPdfViewListeners(reader, state);
-    }, 250);
 
     // ── Outer reader.html: hand over to Zotero's native comment editors ──
     // When the user focuses a native editable in reader.html (the annotation
@@ -953,56 +917,75 @@ var ZoteroVim = {
       outerDoc.addEventListener('keydown', outerKeyHandler, true);
     }
 
+    const itemID = reader.itemID;
+    const outerWin = reader._iframeWindow;
+    const onHide = event => {
+      if (event.target === outerDoc && !event.persisted) state.cleanup();
+    };
     state.cleanup = () => {
-      state.annotationRangeEdit = null;
-      this._clearReflowJumpCue?.(state);
-      this._clearReaderThemePicker(state);
-      this._closeShortcutHelp?.(state, false);
-      this._closePlacement?.(state);
-      this._closeReaderFlash?.(state, false);
-      this._closeReaderLinkHints?.(state);
-      this._clearOrderedReaderVisual?.(state);
-      this._cancelSpacekeys(state);
-      // Cancel any insert session that is still resolving an annotation item.
-      state._insertSessionID = (state._insertSessionID || 0) + 1;
-      this._clearReaderFocusCue?.(state);
-      state._readerSplitFocus = null;
-      this._clearReaderSplitGutters?.(state);
-      this._stopSmoothHoldScroll(state, pdfWin);
-      this._closeReaderOutlinePicker(state, false);
-      this._closeReaderOutlineExplorer(state);
-      this._closeTranslationPopup(state, false);
+      if (state._disposed) return;
+      state._disposed = true;
       clearInterval(state._pdfViewSyncTimer);
-      this._restoreReaderKeyForwarding(state);
-      this._restoreAnnotationDeletionFlag(state, reader);
-      this._clearReaderPdfViewListeners(state);
-      if (outerDoc) outerDoc.removeEventListener('focusin', outerFocusinHandover, true);
-      if (outerDoc) outerDoc.removeEventListener('keydown', outerKeyHandler, true);
-      detachFindShortcuts?.();
-      state.indicatorEl?.remove();
-      try { for (const el of pdfWin.document.querySelectorAll('[data-zv-cursor]')) el.remove(); } catch (_) {}
       clearTimeout(state.keyTimeout);
       clearTimeout(state.insertWatchdog);
-      clearTimeout(state._commentAutosaveTimer);
       clearTimeout(state._progressTimer);
       clearTimeout(state._statusTimer);
-      // Best-effort save if the reader goes away while the overlay is open.
-      try { this._saveAndCloseAnnotationCommentOverlay(state); } catch (_) {}
-      if (reader.itemID && this._readerStateByItemID.get(reader.itemID) === state) {
-        // If the same attachment is open in several readers, promote another
-        // live state as the itemID fallback instead of deleting the entry.
-        let replacement = null;
-        for (const [, candidate] of this._readerState) {
-          if (candidate !== state && candidate.reader?.itemID === reader.itemID) {
-            replacement = candidate;
+      state._insertSessionID = (state._insertSessionID || 0) + 1;
+      state.annotationRangeEdit = null;
+      this._saveAndCloseAnnotationCommentOverlay(state);
+      this._injectedReaders.delete(instanceID);
+      this._readerState.delete(instanceID);
+      if (this._readerStateByItemID.get(itemID) === state) {
+        this._readerStateByItemID.delete(itemID);
+        for (const other of this._readerState.values()) {
+          if (other.reader.itemID === itemID) {
+            this._readerStateByItemID.set(itemID, other);
             break;
           }
         }
-        if (replacement) this._readerStateByItemID.set(reader.itemID, replacement);
-        else this._readerStateByItemID.delete(reader.itemID);
       }
-      if (reader._instanceID) this._injectedReaders.delete(reader._instanceID);
+      // A single dead wrapper must not prevent the remaining listeners being retired.
+      for (const close of [
+        () => outerWin?.removeEventListener('pagehide', onHide),
+        () => outerDoc?.removeEventListener('focusin', outerFocusinHandover, true),
+        () => outerDoc?.removeEventListener('keydown', outerKeyHandler, true),
+        () => detachFindShortcuts?.(),
+        () => this._stopSmoothHoldScroll(state, state.activePdfWin || pdfWin),
+        () => this._restoreReaderKeyForwarding(state),
+        () => this._restoreAnnotationDeletionFlag(state, reader),
+        () => this._clearReaderPdfViewListeners(state),
+        () => this._clearReflowJumpCue?.(state),
+        () => this._clearReaderThemePicker(state),
+        () => this._closeShortcutHelp?.(state, false),
+        () => this._closePlacement?.(state),
+        () => this._closeReaderFlash?.(state, false),
+        () => this._closeReaderLinkHints?.(state),
+        () => this._clearOrderedReaderVisual?.(state),
+        () => this._cancelSpacekeys(state),
+        () => this._clearReaderFocusCue?.(state),
+        () => this._clearReaderSplitGutters?.(state),
+        () => this._closeReaderOutlinePicker(state, false),
+        () => this._closeReaderOutlineExplorer(state),
+        () => this._closeTranslationPopup(state, false),
+        () => state.indicatorEl?.remove(),
+        () => pdfWin.document.querySelectorAll('[data-zv-cursor]').forEach(el => el.remove()),
+      ]) {
+        try { close(); } catch (_) {}
+      }
     };
+    outerWin?.addEventListener('pagehide', onHide);
+    const sync = () => {
+      if (state._disposed) return;
+      try {
+        if (reader._isUninitialized || this._isDeadObject?.(outerWin) || outerWin?.closed
+            || (outerDoc && outerWin.document !== outerDoc)) return state.cleanup();
+        this._syncReaderPdfViewListeners(reader, state);
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] reader sync: ' + e);
+      }
+    };
+    state._pdfViewSyncTimer = setInterval(sync, 250);
+    sync();
   },
 
   /**
@@ -1011,25 +994,35 @@ var ZoteroVim = {
    * reports the overlay, while older Zotero versions only have the base view.
    */
   _readerReadingModeEnabled(reader, primary) {
+    if (this._isDeadObject?.(reader?._internalReader)) return false;
     return !!reader?._internalReader?._state?.[
       primary ? 'primaryReadingModeEnabled' : 'secondaryReadingModeEnabled'];
   },
 
   _readerSplitView(reader, primary) {
     const ir = reader?._internalReader;
-    if (!ir) return null;
+    if (!ir || this._isDeadObject?.(ir)) return null;
     const sdt = primary ? ir._primarySDTView : ir._secondarySDTView;
-    if (sdt) return sdt;
+    if (sdt) return this._isDeadObject?.(sdt) ? null : sdt;
     // Do not fall back to the hidden PDF view while Reading Mode is enabled
     // but its overlay has not finished initializing (or is being torn down).
     if (this._readerReadingModeEnabled(reader, primary)) return null;
     try {
       if (typeof ir._getActiveView === 'function') {
         const view = ir._getActiveView(primary);
-        if (view) return view;
+        if (view && !this._isDeadObject?.(view)) return view;
       }
     } catch (_) {}
-    return primary ? ir._primaryView : ir._secondaryView;
+    const base = primary ? ir._primaryView : ir._secondaryView;
+    return this._isDeadObject?.(base) ? null : base;
+  },
+
+  _liveReaderView(view) {
+    try {
+      if (!view || this._isDeadObject?.(view) || view._destroyed) return false;
+      const win = view._iframeWindow;
+      return !!win && !this._isDeadObject?.(win) && !win.closed;
+    } catch (_) { return false; }
   },
 
   /** Active view objects and iframe windows for both reader splits. */
@@ -1037,7 +1030,7 @@ var ZoteroVim = {
     const entries = [];
     for (const primary of [true, false]) {
       const view = this._readerSplitView(reader, primary);
-      if (view?._iframeWindow) entries.push({ primary, view, win: view._iframeWindow });
+      if (this._liveReaderView(view)) entries.push({ primary, view, win: view._iframeWindow });
     }
     return entries;
   },
@@ -1049,12 +1042,13 @@ var ZoteroVim = {
   /** All instantiated reader views, including hidden base and SDT overlays. */
   _readerAllViews(reader) {
     const ir = reader?._internalReader;
-    if (!ir) return [];
+    if (!ir || this._isDeadObject?.(ir)) return [];
     const views = [];
     const seen = new Set();
     const add = view => {
-      if (!view) return;
+      if (!view || this._isDeadObject?.(view) || view._destroyed) return;
       const key = view._iframeWindow || view;
+      if (this._isDeadObject?.(key) || key.closed) return;
       if (seen.has(key)) return;
       seen.add(key);
       views.push(view);
@@ -1069,13 +1063,14 @@ var ZoteroVim = {
 
   /** Split owning a view window, preferring the active view (SDT overlay). */
   _readerSplitForWindow(reader, win) {
-    if (!win) return null;
     const ir = reader?._internalReader;
+    if (!win || this._isDeadObject?.(win) || this._isDeadObject?.(ir)) return null;
     for (const primary of [true, false]) {
       const active = this._readerSplitView(reader, primary);
       const base = primary ? ir?._primaryView : ir?._secondaryView;
       if (active?._iframeWindow === win) return { primary, view: active };
-      if (base?._iframeWindow === win && !this._readerReadingModeEnabled(reader, primary)) {
+      if (this._liveReaderView(base) && base._iframeWindow === win
+          && !this._readerReadingModeEnabled(reader, primary)) {
         return { primary, view: active || base };
       }
     }
@@ -1084,21 +1079,21 @@ var ZoteroVim = {
 
   _isReaderSdtWindow(reader, win) {
     const ir = reader?._internalReader;
-    if (!ir || !win) return false;
-    return ir._primarySDTView?._iframeWindow === win
-      || ir._secondarySDTView?._iframeWindow === win;
+    if (!ir || !win || this._isDeadObject?.(ir)) return false;
+    return [ir._primarySDTView, ir._secondarySDTView].some(view =>
+      this._liveReaderView(view) && view._iframeWindow === win);
   },
 
   _activeReaderPdfWin(reader, fallback = null) {
     const focusedWin = Services.focus?.focusedWindow;
-    const ir = reader?._internalReader;
     const primaryMode = this._readerReadingModeEnabled(reader, true);
     const secondaryMode = this._readerReadingModeEnabled(reader, false);
-    const primaryWin = this._readerSplitView(reader, true)?._iframeWindow
-      || (!primaryMode ? ir?._primaryView?._iframeWindow : null)
-      || (!primaryMode ? fallback : null);
-    const secondaryWin = this._readerSplitView(reader, false)?._iframeWindow
-      || (!secondaryMode ? ir?._secondaryView?._iframeWindow : null);
+    if (this._isDeadObject?.(fallback) || fallback?.closed) fallback = null;
+    const primary = this._readerSplitView(reader, true);
+    const secondary = this._readerSplitView(reader, false);
+    const primaryWin = this._liveReaderView(primary) ? primary._iframeWindow
+      : (!primaryMode ? fallback : null);
+    const secondaryWin = this._liveReaderView(secondary) ? secondary._iframeWindow : null;
     if (secondaryWin && focusedWin === secondaryWin) return secondaryWin;
     if (primaryWin && focusedWin === primaryWin) return primaryWin;
     return primaryWin || secondaryWin || (!primaryMode && !secondaryMode ? fallback : null);
@@ -1187,10 +1182,10 @@ var ZoteroVim = {
     let wantedWins = this._readerActiveWindows(reader);
     const readingModeTransition = this._readerReadingModeEnabled(reader, true)
       || this._readerReadingModeEnabled(reader, false);
-    if (!wantedWins.length && !readingModeTransition) {
-      const primaryWin = reader?._internalReader?._primaryView?._iframeWindow;
-      const secondaryWin = reader?._internalReader?._secondaryView?._iframeWindow;
-      wantedWins = [primaryWin, secondaryWin].filter(Boolean);
+    if (!wantedWins.length && !readingModeTransition && !this._isDeadObject?.(reader?._internalReader)) {
+      const ir = reader?._internalReader;
+      wantedWins = [ir?._primaryView, ir?._secondaryView]
+        .filter(view => this._liveReaderView(view)).map(view => view._iframeWindow);
     }
 
     const activeSplit = this._readerSplitForWindow(reader, state.activePdfWin);
@@ -1204,9 +1199,18 @@ var ZoteroVim = {
     }
 
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
-      if (wantedWins.includes(viewWin)) continue;
+      if (wantedWins.includes(viewWin) && handlers.doc === viewWin.document) continue;
+      if (state._commentSession?.pdfWin === viewWin) {
+        this._saveAndCloseAnnotationCommentOverlay(state);
+        this._restoreAnnotationDeletionFlag(state, reader);
+        this._setMode(state, 'normal');
+      }
+      if (state._orderedVisual?.pdfWin === viewWin && state.mode === 'visual') {
+        this._setMode(state, 'normal');
+      }
+      state.selectionParams = null;
       this._clearOrderedReaderVisual?.(state, viewWin);
-      this._clearReaderJumpCue?.(state, viewWin);
+      try { this._clearReaderJumpCue?.(state, viewWin); } catch (_) {}
       this._clearReflowJumpCue?.(state, viewWin);
       if (state._reflowCaptionsCache?.pdfWin === viewWin) delete state._reflowCaptionsCache;
       if (state._reflowCaptionJump?.pdfWin === viewWin) delete state._reflowCaptionJump;
@@ -1220,19 +1224,7 @@ var ZoteroVim = {
       if (state._outlineExplorerPdfWin === viewWin) {
         this._closeReaderOutlineExplorer(state);
       }
-      try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
-      try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
-      try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
-      try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
-      try {
-        viewWin.document.removeEventListener('selectionchange', handlers.selection);
-        viewWin.document.removeEventListener('pointerdown', handlers.pointerdown, true);
-        viewWin.document.removeEventListener('copy', handlers.copy, true);
-      } catch (_) {}
-      try {
-        (handlers.scrollTarget || handlers.scrollEl)
-          ?.removeEventListener('scroll', handlers.scroll, { passive: true });
-      } catch (_) {}
+      this._removeReaderViewListeners(viewWin, handlers);
       state._pdfViewHandlers.delete(viewWin);
     }
 
@@ -1241,6 +1233,7 @@ var ZoteroVim = {
 
       this._injectSelectionCSS(viewWin);
       const handlers = {
+        doc: viewWin.document,
         keyDown: (e) => this._onKeyDown(e, reader, state, viewWin),
         keyUp: (e) => this._onKeyUp(e, state, viewWin),
         blur: event => {
@@ -1335,6 +1328,7 @@ var ZoteroVim = {
       state._pdfViewHandlers.set(viewWin, handlers);
     }
 
+    this._trackReaderJump?.(reader, state, state.activePdfWin);
     this._patchReaderKeyForwarding(reader, state);
     this._patchReaderTextAnnotationFocus(reader, state);
     try { this._syncReaderSplitGutters?.(reader, state); } catch (e) {
@@ -1457,7 +1451,7 @@ var ZoteroVim = {
       const internal = reader?._internalReader;
       const views = [internal?._primaryView, internal?._secondaryView];
       for (let view of views) {
-        if (!view) continue;
+        if (!this._liveReaderView(view)) continue;
         try { view = Components.utils.unwrap(view); } catch (_) {}
         const patches = state.zvTextFocusPatches = state.zvTextFocusPatches || new Map();
         // Patch once per view — see the note in _patchReaderKeyForwarding on
@@ -1533,24 +1527,28 @@ var ZoteroVim = {
     }
   },
 
+  _removeReaderViewListeners(viewWin, handlers) {
+    try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
+    try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
+    try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
+    try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
+    try {
+      handlers.doc.removeEventListener('selectionchange', handlers.selection);
+      handlers.doc.removeEventListener('pointerdown', handlers.pointerdown, true);
+      handlers.doc.removeEventListener('copy', handlers.copy, true);
+    } catch (_) {}
+    try {
+      (handlers.scrollTarget || handlers.scrollEl)
+        ?.removeEventListener('scroll', handlers.scroll, { passive: true });
+    } catch (_) {}
+  },
+
   _clearReaderPdfViewListeners(state) {
     if (state) state._readerSplitFocus = null;
     if (!state?._pdfViewHandlers) return;
     for (const [viewWin, handlers] of state._pdfViewHandlers.entries()) {
-      this._clearReaderJumpCue?.(state, viewWin);
-      try { viewWin.removeEventListener('keydown', handlers.keyDown, true); } catch (_) {}
-      try { viewWin.removeEventListener('keyup', handlers.keyUp, true); } catch (_) {}
-      try { viewWin.removeEventListener('blur', handlers.blur, true); } catch (_) {}
-      try { viewWin.removeEventListener('resize', handlers.resize, { passive: true }); } catch (_) {}
-      try {
-        viewWin.document.removeEventListener('selectionchange', handlers.selection);
-        viewWin.document.removeEventListener('pointerdown', handlers.pointerdown, true);
-        viewWin.document.removeEventListener('copy', handlers.copy, true);
-      } catch (_) {}
-      try {
-        (handlers.scrollTarget || handlers.scrollEl)
-          ?.removeEventListener('scroll', handlers.scroll, { passive: true });
-      } catch (_) {}
+      try { this._clearReaderJumpCue?.(state, viewWin); } catch (_) {}
+      this._removeReaderViewListeners(viewWin, handlers);
     }
     state._pdfViewHandlers.clear();
   },
@@ -1978,11 +1976,13 @@ var ZoteroVim = {
   _setMode(state, mode) {
     this._hideSpacekeys(state);
     if (mode !== state.mode) {
+      state._modeEpoch = (state._modeEpoch || 0) + 1;
       this._closePlacement?.(state);
       this._closeReaderFlash?.(state, false);
       this._closeReaderLinkHints?.(state);
     }
     if (mode !== 'visual') {
+      state.selectionParams = null;
       if (state.annotationRangeEdit) state.countBuffer = '';
       state.annotationRangeEdit = null;
       this._clearOrderedReaderVisual?.(state);
@@ -2344,6 +2344,7 @@ var ZoteroVim = {
       this._clearOrderedReaderVisual(state);
     }
     state.activePdfWin = pdfWin || state.activePdfWin;
+    if (!event.repeat && state.mode === 'normal') this._trackReaderJump?.(reader, state, pdfWin);
     if (state.activePdfWin) {
       const split = this._readerSplitForWindow(reader, state.activePdfWin);
       if (split) state._activePanePrimary = split.primary;
@@ -2637,6 +2638,20 @@ var ZoteroVim = {
       }
     }
 
+    // Never reinterpret a pending dd as permission to delete a changed target.
+    if (state.mode === 'normal' && bindings['normal:dd'] === 'deleteAnnotation') {
+      const previous = state._deleteSnapshot;
+      state._deleteSnapshot = !state.keyBuffer && keyStr === 'd'
+        ? this._deleteTargetSnapshot(reader, pdfWin) : null;
+      if (state.keyBuffer === 'd' && keyStr === 'd'
+          && (!previous || previous !== this._deleteTargetSnapshot(reader, pdfWin))) {
+        this._clearMarkKey(state);
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this._showStatus(state, this._isZhLocale() ? '请重新选中一条标注' : 'Reselect one annotation');
+        return;
+      }
+    }
     const newBuffer = state.keyBuffer + keyStr;
 
     const possible = Object.keys(bindings).filter(k => this._bindingMatchesPrefix(k, modePrefix, newBuffer));
@@ -2687,7 +2702,7 @@ var ZoteroVim = {
 
   /**
    * Escape pressed while editing an annotation comment: save the overlay's
-   * text as the official annotation comment (saveTx), close the overlay,
+   * text as the official annotation comment, close the overlay,
    * return to normal mode and hand focus back to the PDF view.
    */
   async _exitAnnotationInsert(state, reader) {
@@ -2696,8 +2711,15 @@ var ZoteroVim = {
     const hadOverlay = !!(state._commentOverlay || state._commentOverlayInput);
     let saved = true;
     if (hadOverlay) {
-      try { saved = await this._saveAndCloseAnnotationCommentOverlay(state); } catch (_) {}
+      try { saved = await this._saveAndCloseAnnotationCommentOverlay(state, true); }
+      catch (_) { saved = false; }
+      if (!saved && state._commentSession) {
+        this._showStatus(state, this._isZhLocale() ? '未保存。请先复制草稿，再按 Esc 将丢弃草稿'
+          : 'Not saved. Copy the draft first. Esc again discards it.', 4500);
+        return;
+      }
     }
+    if (state._disposed || state._commentSession) return;
     this._setMode(state, 'normal');
     this._restoreAnnotationDeletionFlag(state, reader);
     try {
@@ -2794,6 +2816,7 @@ var ZoteroVim = {
       this._updateSpacekeys(state, modePrefix);
       state.keyTimeout = setTimeout(() => {
         state.keyBuffer = '';
+        state._deleteSnapshot = null;
         state.countBuffer = '';
         this._updateIndicator(state);
         this._hideSpacekeys(state);
@@ -2988,7 +3011,7 @@ var ZoteroVim = {
         return this._styleAnnotation(state, reader, target, color, recolor ? null : type);
       }
 
-      if ((action === 'deleteAnnotation' || action === 'addNote')
+      if (action === 'addNote'
           && this._readerChangeTargetAvailable(action, reader, state, pdfWin)) {
         state.lastReaderChange = { action, count };
       }
@@ -3131,7 +3154,7 @@ var ZoteroVim = {
               .catch(e => Zotero.debug('[ZoteroVim] _enterAnnotationInsertMode error: ' + e));
           }
           break;
-        case 'deleteAnnotation':  this._deleteAnnotation(state, reader);                        break;
+        case 'deleteAnnotation':  return this._deleteAnnotation(state, reader);
         case 'filterYellow':    this._filterByColor(state, reader, this.COLORS.yellow); break;
         case 'filterRed':       this._filterByColor(state, reader, this.COLORS.red);    break;
         case 'filterGreen':     this._filterByColor(state, reader, this.COLORS.green);  break;

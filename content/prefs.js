@@ -510,6 +510,11 @@ function _zvInit() {
       noteNumbersCb.checked = _zvGet("noteEditor.lineNumbers", true);
       _zvSaveCheckbox(noteNumbersCb, "noteEditor.lineNumbers", notesStatus);
     }
+    const jumps = document.getElementById("zv-reader-jumplist");
+    if (jumps) {
+      jumps.checked = _zvGet("reader.jumplist", false);
+      _zvSaveCheckbox(jumps, "reader.jumplist", modesStatus);
+    }
     if (readerProgressSelect) {
       const progress = _zvGet("reader.progress", "transient");
       readerProgressSelect.value = ["off", "transient", "always"].includes(progress)

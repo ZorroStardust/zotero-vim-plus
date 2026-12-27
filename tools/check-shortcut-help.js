@@ -237,7 +237,9 @@ check('Flash C/V repeat in the initiating split and keep a Visual selection visi
     ui.index = null;
     ui.input.value = 'm';
     ui.input.emit('input');
-    assert.equal(ui.status.textContent, '52 个匹配 · 请继续输入');
+    assert.equal(ui.status.textContent, '52 个匹配');
+    assert.equal(ui.detail.textContent, '请继续输入');
+    assert.equal(ui.detail.hidden, false);
     assert.equal(ui.badges.length, 0);
     node.data = original;
     node.length = original.length;
@@ -250,6 +252,7 @@ check('Flash C/V repeat in the initiating split and keep a Visual selection visi
     ui.input.emit('compositionend');
     assert.equal(ui.badges.length, 1);
     assert.equal(ui.status.textContent, '1 个匹配');
+    assert.equal(ui.detail.hidden, true);
     assert(!ui.badges[0].label.startsWith('A'));
     assert(!f.pdfKey('a', secondary).defaultPrevented);
     assert.equal(state._readerFlash, ui);

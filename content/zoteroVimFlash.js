@@ -237,7 +237,8 @@ Object.assign(ZoteroVim, {
     panel.setAttribute('aria-label', 'Flash');
     panel.id = 'zv-flash-panel';
     panel.style.cssText = 'position:fixed;right:14px;bottom:14px;'
-      + 'z-index:100001;width:min(420px,85vw);box-sizing:border-box;padding:8px 10px;'
+      + 'display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;'
+      + 'z-index:100001;width:min(390px,90vw);box-sizing:border-box;padding:5px 8px;'
       + 'border:1px solid var(--zv-theme-border, #585b70);border-radius:7px;background:var(--zv-theme-surface, #1e1e2e);color:var(--zv-theme-text, #cdd6f4);'
       + 'box-shadow:0 2px 12px #0005;font:13px sans-serif';
     const input = doc.createElement('input');
@@ -248,16 +249,24 @@ Object.assign(ZoteroVim, {
       + 'color:var(--zv-theme-text, #cdd6f4);border:1px solid var(--zv-theme-border, #585b70);border-radius:4px;padding:5px;';
     const status = doc.createElement('div');
     status.setAttribute('aria-live', 'polite');
-    status.style.cssText = 'margin-top:5px;';
+    status.style.cssText = 'white-space:nowrap;font-variant-numeric:tabular-nums;font-size:12px;';
+    const badge = doc.createElement('span');
+    badge.textContent = state.annotationRangeEdit ? 'EDIT' : mode.toUpperCase();
+    badge.style.cssText = 'font:bold 11px monospace;color:var(--zv-theme-accent,#89b4fa);';
+    const detail = doc.createElement('div');
+    detail.style.cssText = 'grid-column:1 / -1;font-size:12px;';
+    detail.setAttribute('aria-live', 'polite');
+    panel.appendChild(badge);
     panel.appendChild(input);
     panel.appendChild(status);
+    panel.appendChild(detail);
     const selection = pdfWin.getSelection();
     const extending = mode === 'visual' && state.mode === 'visual';
     const ordered = extending ? this._orderedReaderVisual(state, pdfWin) : null;
     const endpoints = extending ? this._readerVisualEndpoints(state, pdfWin) : null;
     const visualAnchor = (!state.annotationRangeEdit && endpoints?.wordAnchor)
       || (endpoints && { start: endpoints.anchor, end: endpoints.anchor });
-    const ui = { pdfWin, win, doc, view, mode, zh, panel, input, status, readingMode,
+    const ui = { pdfWin, win, doc, view, mode, zh, panel, input, status, detail, readingMode,
       tabID: win?.Zotero_Tabs?.selectedID, visualAnchor, ordered,
       badges: [], label: '', composing: false,
       selection: ordered ? { anchor: ordered.anchor.node, anchorOffset: ordered.anchor.offset,
@@ -344,14 +353,23 @@ Object.assign(ZoteroVim, {
     }
     const count = zh ? matchCount + ' 个匹配'
       : matchCount + (matchCount === 1 ? ' match' : ' matches');
+    ui.count = count;
     status.textContent = count;
+    ui.detail.hidden = true;
+    ui.detail.textContent = '';
     if (!ui.index.text.trim()) {
-      status.textContent += zh ? ' · 当前窗格没有可搜索的文字' : ' · No searchable text in this pane';
+      ui.detail.hidden = false;
+      ui.detail.textContent = zh ? '当前窗格没有可搜索的文字' : 'No searchable text in this pane';
       return;
     }
     const labels = matchCount <= limit ? this._flashLabels(matchCount, continuations) : [];
+    if (!matchCount && input.value.trim()) {
+      ui.detail.hidden = false;
+      ui.detail.textContent = zh ? '未找到匹配文字' : 'No matching text';
+    }
     if (matchCount && !labels.length) {
-      status.textContent += zh ? ' · 请继续输入' : ' · Keep typing';
+      ui.detail.hidden = false;
+      ui.detail.textContent = zh ? '请继续输入' : 'Keep typing';
       return;
     }
     const x = (viewport.left + viewport.right) / 2;
@@ -414,6 +432,7 @@ Object.assign(ZoteroVim, {
     event.preventDefault();
     if (event.repeat) return;
     ui.label = matches.length ? next : '';
+    ui.status.textContent = ui.count + (ui.label ? ' · ' + ui.label : '');
     const exact = matches.find(badge => badge.label === next);
     if (exact) { this._acceptReaderFlash(state, ui, exact); return; }
     for (const badge of ui.badges) {

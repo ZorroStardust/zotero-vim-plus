@@ -111,9 +111,9 @@ function onMainWindowUnload({ window }) {
   ZoteroVim?.removeFromWindow(window);
 }
 
-function shutdown() {
+async function shutdown() {
   log('Shutting down');
-  ZoteroVim?.shutdown();
+  await ZoteroVim?.shutdown();
   ZV_THEME.shutdown();
   ZoteroVim = undefined;
 }

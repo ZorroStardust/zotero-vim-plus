@@ -63,13 +63,26 @@ You can see the selected annotation in the PDF and in the annotation sidebar.
 Press `i` or `Enter` to edit its comment. `Enter` inserts a new line in the
 editor and `Esc` saves the comment and returns to Normal mode.
 
+Comments autosave after two seconds of inactivity. Closing a tab also triggers
+a save. If another editor changed the comment, its changes take priority.
+If saving fails on `Esc`, copy your draft before pressing `Esc` again to discard it.
+If saving fails during tab close, reopen the same annotation's comment editor
+to recover the draft. It stays in memory only for the current plugin session.
+
 With an annotation selected, press `y` for its highlighted text or type `yy`
-quickly for its comment. Check the selected annotation before pressing `dd`,
-which deletes it. To filter the annotation sidebar by color, use `Zy` for
+quickly for its comment. Use `dd` to delete a single editable annotation.
+A change of target between keypresses cancels deletion. Where Zotero supports
+native undo, press `Ctrl+Z` (`Cmd+Z` on Mac) to restore it.
+
+To filter the annotation sidebar by color, use `Zy` for
 yellow, `Zr` for red, `Zg` for green, `Zb` for blue, or `Zp` for purple.
 `Za` clears the filter.
 
 ## Find and select a visible word with Flash
+
+The Flash bar shows the mode, query, match count and any label prefix on one
+line. A second line appears if there is no searchable text, no match, or you
+need to narrow the search.
 
 Open **Reader** in the plugin preferences or the `Space p` settings panel.
 In Normal mode, `v` / `c` use letter hints by default. Choose **Flash search** to

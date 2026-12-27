@@ -26,6 +26,9 @@ Notes sidebar. Click inside the editor and press `Esc`. Look for
   `Esc` to leave Visual mode.
 - In the note editor, `v` selects characters and `Shift+V` (`V`) selects
   logical lines. A line that wraps on screen still counts as one logical line.
+- Whole-line deletes and changes, including `dd`, stop at rich content such as
+  citations, images, links, bold text, headings and lists. Your register stays
+  intact. Press `i` to edit that content in the native editor.
 - Use `u` / `Ctrl+r` in Note Normal to undo / redo.
 
 If the editor stays in ordinary typing mode, check **Zotero Vim Plus → Notes**

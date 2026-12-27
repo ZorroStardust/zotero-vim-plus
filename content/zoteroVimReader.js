@@ -207,9 +207,11 @@ Object.assign(ZoteroVim, {
   /** Record dot-repeat only when the requested mutation has a real target. */
   _readerChangeTargetAvailable(action, reader, state, pdfWin) {
     if (/^(highlight|underline|addNote)/.test(action)) {
-      if (!state?._orderedVisual && state?.selectionParams?.annotation) return true;
-      if (!state?._orderedVisual && Date.now() - (this._lastSelectionTS || 0) < 10000
-          && this._lastSelectionParams?.annotation) return true;
+      if (state?._orderedVisual) {
+        return this._annotationSelectionCurrent(state, pdfWin, state._orderedVisual)
+          && !!state._orderedVisual.text;
+      }
+      if (state?.selectionParams?.annotation) return true;
       try {
         return !!this._readerSelectedText(state, pdfWin);
       } catch (_) {
@@ -217,6 +219,106 @@ Object.assign(ZoteroVim, {
       }
     }
     return !!this._selectedAnnotationKey?.(state, reader);
+  },
+
+  // ── Optional PDF jumplist ─────────────────────────────────────────────────
+
+  // A window owns the stack. Entries retain only IDs and PDF coordinates.
+  _readerJumpLists: new WeakMap(),
+
+  /** Sample the active PDF pane. Ordinary scrolling updates the current entry. */
+  _trackReaderJump(reader, state, pdfWin, explicit = false) {
+    const win = reader?._window;
+    const tabs = win?.Zotero_Tabs;
+    if (!reader?.tabID || !tabs || state._disposed) return null;
+    if (!this.getPref('reader.jumplist', false)) {
+      this._readerJumpLists.delete(win);
+      return null;
+    }
+    if (tabs.selectedID !== reader.tabID || !pdfWin || this._isDeadObject?.(pdfWin)) return null;
+    const split = this._readerSplitForWindow(reader, pdfWin);
+    const viewer = pdfWin.PDFViewerApplication?.pdfViewer;
+    if (!split || !viewer || typeof split.view.navigate !== 'function') return null;
+    let list = this._readerJumpLists.get(win);
+    if (!list) {
+      list = { entries: [], index: -1, moving: false };
+      this._readerJumpLists.set(win, list);
+    }
+    if (list.moving || (!explicit && state._readerHistoryPending)) return list;
+    const location = viewer._location;
+    const page = (location?.pageNumber || viewer.currentPageNumber) - 1;
+    if (!Number.isInteger(page) || page < 0) return null;
+    const point = { id: reader._instanceID, tab: reader.tabID, primary: split.primary, page,
+      left: location?.left, top: location?.top };
+    const old = list.entries[list.index];
+    const samePane = old && old.id === point.id && old.tab === point.tab
+      && old.primary === point.primary;
+    const history = split.view._history;
+    const stamp = history?._lastSaveTime;
+    // Also pick up jumps initiated by the reader's own links and outline.
+    const major = explicit || (stamp && stamp !== list.stamp
+      && history._lastPushIsTransient === false);
+    list.stamp = stamp;
+    if (samePane && (!major || (old.page === page && old.top === point.top
+        && old.left === point.left))) {
+      list.entries[list.index] = point;
+    } else {
+      list.entries.splice(list.index + 1);
+      list.entries.push(point);
+      if (list.entries.length > 100) list.entries.shift();
+      list.index = list.entries.length - 1;
+    }
+    return list;
+  },
+
+  /** Skip closed, moved or replaced tabs and never redirect another window. */
+  async _moveReaderJump(reader, state, list, forward, count) {
+    if (list.moving) return;
+    const win = reader._window;
+    const tabs = win.Zotero_Tabs;
+    const step = forward ? 1 : -1;
+    let target;
+    for (let i = list.index + step; i >= 0 && i < list.entries.length; i += step) {
+      const point = list.entries[i];
+      const other = this._readerState.get(point.id);
+      if (!other || other._disposed || other.reader._window !== win
+          || other.reader.tabID !== point.tab || other.reader._isUninitialized) continue;
+      const view = this._readerSplitView(other.reader, point.primary);
+      if (!this._liveReaderView(view) || typeof view.navigate !== 'function'
+          || !view._iframeWindow.PDFViewerApplication?.pdfViewer) continue;
+      target = { point, other, view, i };
+      if (--count <= 0) break;
+    }
+    if (!target) {
+      this._showStatus(state, this._isZhLocale()
+        ? (forward ? '已是最新阅读位置' : '已是最早阅读位置')
+        : (forward ? 'No later reading position' : 'No earlier reading position'));
+      return;
+    }
+    const { point, other, view, i } = target;
+    list.moving = true;
+    try {
+      if (tabs.selectedID !== point.tab) await tabs.select(point.tab);
+      if (tabs.selectedID !== point.tab || other._disposed || other.reader._window !== win
+          || this._readerSplitView(other.reader, point.primary) !== view) return;
+      const location = Number.isFinite(point.left) && Number.isFinite(point.top)
+        ? { dest: [point.page, { name: 'XYZ' }, point.left, point.top, null] }
+        : { pageIndex: point.page };
+      const clone = value => Components.utils.cloneInto(value, other.reader._iframeWindow);
+      await view.navigate(clone(location), clone({ skipHistory: true }));
+      if (other._disposed || tabs.selectedID !== point.tab || other.reader._window !== win) return;
+      list.index = i;
+      list.stamp = view._history?._lastSaveTime;
+      other.activePdfWin = view._iframeWindow;
+      other._activePanePrimary = point.primary;
+      other.lastAnnotationKey = null;
+      other.activePdfWin.focus();
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] jumplist: ' + e);
+      this._showStatus(state, this._isZhLocale() ? '无法跳转' : 'Jump unavailable');
+    } finally {
+      list.moving = false;
+    }
   },
 
   _readerHistoryView(reader, pdfWin) {
@@ -229,12 +331,15 @@ Object.assign(ZoteroVim, {
   /** Commit a major plugin jump to Zotero's native per-view history. */
   _recordReaderHistoryPoint(reader, state, pdfWin, afterNavigation = null) {
     const target = this._readerHistoryView(reader, pdfWin);
-    if (typeof target?._pushHistoryPoint !== 'function') return Promise.resolve(false);
+    if (typeof target?._pushHistoryPoint !== 'function'
+        && !this.getPref('reader.jumplist', false)) return Promise.resolve(false);
     const previous = state._readerHistoryPending || Promise.resolve();
     const pending = previous.catch(() => {}).then(async () => {
       try {
         if (afterNavigation) await afterNavigation;
-        await target._pushHistoryPoint();
+        if (state._disposed) return false;
+        await target?._pushHistoryPoint?.();
+        this._trackReaderJump(reader, state, pdfWin, true);
         return true;
       } catch (e) {
         Zotero.debug('[ZoteroVim] record reader history: ' + e);
@@ -254,12 +359,16 @@ Object.assign(ZoteroVim, {
    * Native navigation owns locations, forward-stack invalidation and scrolling.
    */
   _navigateReaderHistory(reader, state, pdfWin, forward, count = 1) {
+    if (state._disposed || (reader.tabID && reader._window?.Zotero_Tabs
+        && reader._window.Zotero_Tabs.selectedID !== reader.tabID)) return;
     if (state._readerHistoryPending) {
       state._readerHistoryPending
         .then(() => this._navigateReaderHistory(reader, state, pdfWin, forward, count))
         .catch(e => Zotero.debug('[ZoteroVim] wait for reader history: ' + e));
       return;
     }
+    const list = this._trackReaderJump(reader, state, pdfWin);
+    if (list) return this._moveReaderJump(reader, state, list, forward, count);
     const ir = reader?._internalReader;
     const method = forward ? 'navigateForward' : 'navigateBack';
     const capability = forward ? 'canNavigateForward' : 'canNavigateBack';
@@ -5351,15 +5460,23 @@ Object.assign(ZoteroVim, {
       return this._createAnnotationFromReadingSelection(state, reader, pdfWin, type, color, opts);
     }
 
-    const params = state._orderedVisual ? null : (state.selectionParams ||
-      (Date.now() - this._lastSelectionTS < 10000 ? this._lastSelectionParams : null));
+    if (state._orderedVisual
+        && !this._annotationSelectionCurrent(state, pdfWin, state._orderedVisual)) return;
+    const params = state._orderedVisual ? null : state.selectionParams;
     if (params?.annotation) {
-      state.selectionParams     = null;
-      this._lastSelectionParams = null;
+      state.selectionParams = null;
       return this._createAnnotationFromParams(state, reader, pdfWin, params.annotation,
         type, color, opts);
     }
     return this._createAnnotationFromSelection(reader, state, pdfWin, type, color, opts);
+  },
+
+  /** Do not return focus to a tab or mode the user left while saving. */
+  _annotationContextCurrent(state, reader, pdfWin, epoch) {
+    const tabs = reader._window?.Zotero_Tabs;
+    return !state._disposed && state._modeEpoch === epoch
+      && (!state.activePdfWin || state.activePdfWin === pdfWin)
+      && (!tabs || !reader.tabID || tabs.selectedID === reader.tabID);
   },
 
   /**
@@ -5370,6 +5487,7 @@ Object.assign(ZoteroVim, {
    * ann — the params.annotation object: { type, color, text, sortIndex, position }
    */
   async _createAnnotationFromParams(state, reader, pdfWin, ann, type, color, opts = null) {
+    const epoch = state._modeEpoch;
     try {
       const attachment = Zotero.Items.get(reader.itemID);
       if (!attachment) { this._showStatus(state, '✗ no attachment'); return; }
@@ -5394,6 +5512,7 @@ Object.assign(ZoteroVim, {
         + ' item.annotationPageLabel=' + JSON.stringify(item.annotationPageLabel));
 
       await item.saveTx();
+      if (!this._annotationContextCurrent(state, reader, pdfWin, epoch)) return;
       Zotero.debug('[ZoteroVim] Created ' + type + ' id=' + item.id + ' color=' + color);
       state.lastAnnotationKey = item.key;
       this._showStatus(state, '✓ annotated', 1200);
@@ -5402,7 +5521,8 @@ Object.assign(ZoteroVim, {
         return;
       }
       setTimeout(() => {
-        if (state._orderedVisual || (state.activePdfWin && state.activePdfWin !== pdfWin)) return;
+        if (!this._annotationContextCurrent(state, reader, pdfWin, epoch)
+            || state._orderedVisual || state._readerFlash || state.hintMode || state.mode === 'insert') return;
         this._setMode(state, 'normal');
         try { pdfWin.focus(); } catch (_) {}
         try {
@@ -5603,6 +5723,20 @@ Object.assign(ZoteroVim, {
     }
   },
 
+  /** A redraw can detach the old range during save. Leave a replacement selection alone. */
+  _annotationSelectionCurrent(state, pdfWin, ordered) {
+    if (state._disposed || (state.activePdfWin && state.activePdfWin !== pdfWin)) return false;
+    const original = state._orderedVisual === ordered;
+    const current = this._orderedReaderVisual(state, pdfWin);
+    if (current === ordered) return true;
+    if (!current && !state._orderedVisual && !state.hintMode && !state._readerFlash
+        && !state.annotationRangeEdit && ['visual', 'cursor'].includes(state.mode)
+        && (original || !ordered.focus.node.isConnected || !ordered.anchor.node.isConnected)) {
+      this._setMode(state, 'normal');
+    }
+    return false;
+  },
+
   /** Shared text, PDF rectangles and ordering for new and edited annotations. */
   async _annotationSelectionData(state, pdfWin, view = null) {
     const sel = pdfWin.getSelection?.();
@@ -5750,7 +5884,7 @@ Object.assign(ZoteroVim, {
         } catch (_) { return String(firstGroup.pageIndex + 1); }
       })();
 
-      if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;
+      if (ordered && !this._annotationSelectionCurrent(state, pdfWin, ordered)) return;
       return { text, position, sortIndex, pageLabel, ordered };
     } catch (e) {
       Zotero.debug('[ZoteroVim] _annotationSelectionData error: ' + e);
@@ -5767,6 +5901,7 @@ Object.assign(ZoteroVim, {
    */
   async _createAnnotationFromSelection(reader, state, pdfWin, type, color, opts = null) {
     Zotero.debug('[ZoteroVim] _createAnnotation: start type=' + type + ' color=' + color);
+    const epoch = state._modeEpoch;
     try {
       const attachment = Zotero.Items.get(reader.itemID);
       if (!attachment) { this._showStatus(state, '✗ no attachment'); return; }
@@ -5774,7 +5909,7 @@ Object.assign(ZoteroVim, {
       const data = await this._annotationSelectionData(state, pdfWin);
       if (!data) return;
       const { text, position, sortIndex, pageLabel, ordered } = data;
-      if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;
+      if (ordered && !this._annotationSelectionCurrent(state, pdfWin, ordered)) return;
       const annotItem = new Zotero.Item('annotation');
       annotItem.libraryID            = attachment.libraryID;
       annotItem.parentID             = attachment.id;
@@ -5796,11 +5931,12 @@ Object.assign(ZoteroVim, {
         return;
       }
 
+      if (!this._annotationContextCurrent(state, reader, pdfWin, epoch)) return;
       Zotero.debug('[ZoteroVim] Created ' + type + ' id=' + annotItem.id +
                    ' page=' + (position.pageIndex + 1));
 
+      if (ordered && !this._annotationSelectionCurrent(state, pdfWin, ordered)) return;
       state.lastAnnotationKey = annotItem.key;
-      if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;
       this._clearOrderedReaderVisual(state, pdfWin);
       this._showStatus(state, '✓ annotated', 1200);
       try { pdfWin.getSelection()?.removeAllRanges(); } catch (_) {}
@@ -5809,7 +5945,8 @@ Object.assign(ZoteroVim, {
         return;
       }
       setTimeout(() => {
-        if (state._orderedVisual || (state.activePdfWin && state.activePdfWin !== pdfWin)) return;
+        if (!this._annotationContextCurrent(state, reader, pdfWin, epoch)
+            || state._orderedVisual || state._readerFlash || state.hintMode || state.mode === 'insert') return;
         this._setMode(state, 'normal');
         try { pdfWin.focus(); } catch (_) {}
         try {
@@ -6560,8 +6697,11 @@ Object.assign(ZoteroVim, {
       // Zotero.Items.get(), which expects IDs not Item objects.
       let annotations;
       try {
+        const live = internalReader._state?.annotations;
+        const keys = live && new Set(live.map(a => a.id));
         annotations = attachment.getAnnotations()
-          .filter(a => ['highlight', 'underline', 'note', 'text'].includes(a.annotationType));
+          .filter(a => !a.deleted && ['highlight', 'underline', 'note', 'text'].includes(a.annotationType)
+            && (!keys || keys.has(a.key)));
       } catch (e) {
         this._showStatus(state, '✗ getAnnotations: ' + String(e).slice(0, 30), 4000);
         Zotero.debug('[ZoteroVim] getAnnotations error: ' + e);
@@ -6815,6 +6955,10 @@ Object.assign(ZoteroVim, {
       }
       let { pageIndex, ratio } = destination;
       let annotationOK = true;
+      const ir = reader._internalReader;
+      if (ir?._state?.selectedAnnotationIDs?.length && reader._iframeWindow) {
+        ir.setSelectedAnnotations?.(Components.utils.cloneInto([], reader._iframeWindow));
+      }
       if (mark.key) {
         const attachment = Zotero.Items.get(reader.itemID);
         const target = attachment?.getAnnotations()?.find(a => a.key === mark.key);
@@ -7374,18 +7518,11 @@ Object.assign(ZoteroVim, {
     return this._enterAnnotationInsertMode(state, reader, opts);
   },
 
-  /**
-   * Resolve the annotation key to edit: plugin bookkeeping first, then
-   * Zotero's own selection.  The plugin's lastAnnotationKey is cleared by
-   * scroll actions; Zotero's selection is not.
-   */
+  /** Respect empty and multiple native selections, even after a Vim jump. */
   _selectedAnnotationKey(state, reader) {
-    if (state.lastAnnotationKey) return state.lastAnnotationKey;
-    try {
-      const ids = reader?._internalReader?._state?.selectedAnnotationIDs;
-      return (ids && ids.length) ? ids[0] : null;
-    } catch (_) {}
-    return null;
+    const ids = reader?._internalReader?._state?.selectedAnnotationIDs;
+    if (ids == null) return state.lastAnnotationKey || null;
+    return ids.length === 1 ? ids[0] : null;
   },
 
   // ?? Annotation comment overlay (keyboard-only editing) ????????????????????
@@ -7434,7 +7571,9 @@ Object.assign(ZoteroVim, {
     hint.style.cssText =
       'padding:5px 12px;border-top:1px solid var(--zv-theme-control, #313244);color:var(--zv-theme-muted, #6c7086);font-size:11px;';
     const zh = this._isZhLocale();
-    hint.textContent = zh ? 'Enter 换行 · Esc 保存并关闭' : 'Enter newline · Esc save & close';
+    hint.textContent = state._commentSession?.recovered
+      ? (zh ? '已恢复未保存草稿，请先复制备份' : 'Recovered unsaved draft. Copy it before closing.')
+      : (zh ? 'Enter 换行 · Esc 保存并关闭' : 'Enter newline · Esc save & close');
     overlay.appendChild(hint);
 
     doc.body.appendChild(overlay);
@@ -7449,7 +7588,12 @@ Object.assign(ZoteroVim, {
       state._composingSince = 0;
     });
     // Debounced autosave after every keystroke (2 s).
-    ta.addEventListener('input', () => this._scheduleAnnotationCommentAutosave(state));
+    const session = state._commentSession;
+    ta.addEventListener('input', () => {
+      if (state._commentSession !== session) return;
+      session.text = ta.value;
+      this._scheduleAnnotationCommentAutosave(state);
+    });
 
     state._commentOverlay = overlay;
     state._commentOverlayInput = ta;
@@ -7482,94 +7626,104 @@ Object.assign(ZoteroVim, {
     return null;
   },
 
-  /**
-   * Resolve the annotation item for saving, using the numeric item ID stashed
-   * at insert-session start (works with the synchronous cache); falls back to
-   * an async library+key lookup for robustness.
-   */
-  async _getAnnotationItemForSave(state) {
-    let item = null;
-    try {
-      if (state._commentItemID) item = Zotero.Items.get(state._commentItemID) || null;
-      if (!item && state._commentLibraryID && state.lastAnnotationKey) {
-        try {
-          item = Zotero.Items.getByLibraryAndKey(state._commentLibraryID, state.lastAnnotationKey);
-        } catch (_) {}
-      }
-      if (!item && state._commentLibraryID && state.lastAnnotationKey
-          && Zotero.Items.getByLibraryAndKeyAsync) {
-        try {
-          item = await Zotero.Items.getByLibraryAndKeyAsync(
-            state._commentLibraryID, state.lastAnnotationKey);
-        } catch (_) {}
-      }
-      if (item && item.loadDataType) {
-        try { await item.loadDataType('annotation'); } catch (_) {}
-      }
-    } catch (_) {}
-    return item;
+  // Serialize writes even if another reader opens this annotation during a save.
+  _commentWrites: new Map(),
+
+  // Keep failed close-time writes in memory only. Never retain a dead window here.
+  _commentDrafts: new Map(),
+
+  _startCommentSession(item, pdfWin, comment) {
+    const { id, key, parentID } = item;
+    const draft = this._commentDrafts.get(id);
+    if (draft?.key === key && draft.parentID === parentID) {
+      this._commentDrafts.delete(id);
+      return { ...draft, pdfWin, recovered: true };
+    }
+    return { id, key, parentID, base: comment, text: comment, pdfWin };
   },
 
-  /**
-   * Persist the overlay's text as the official annotation comment and remove
-   * the overlay.  The overlay is removed first for a snappy response; the
-   * saveTx completes in the background.  Resolves true when the text is
-   * safely stored (or already up to date), false when no annotation item
-   * could be resolved or the save failed.
-   */
-  async _saveAndCloseAnnotationCommentOverlay(state) {
-    const ta = state._commentOverlayInput;
-    const key = state.lastAnnotationKey;
-    let text = null;
-    try { text = ta ? ta.value : null; } catch (_) {}
-    try {
-      const overlay = state._commentOverlay;
-      if (overlay?.parentNode) overlay.parentNode.removeChild(overlay);
-    } catch (_) {}
-    state._commentOverlay = null;
-    state._commentOverlayInput = null;
+  /** The draft owns its item identity and text independently of the iframe. */
+  _queueCommentWrite(session) {
+    const { id, key, parentID, text } = session;
+    const previous = this._commentWrites.get(id);
+    const save = async () => {
+      if (text === session.base) return true;
+      try {
+        await Zotero.DB.executeTransaction(async () => {
+          const item = Zotero.Items.get(id);
+          if (!item || item.key !== key || item.parentID !== parentID || item.deleted
+              || item.annotationIsExternal || item.isEditable?.() === false) {
+            throw new Error('Comment target no longer editable');
+          }
+          const current = item.annotationComment || '';
+          if (current === text) return;
+          if (current !== session.base) throw new Error('Comment changed in another editor');
+          item.annotationComment = text;
+          try { await item.save(); }
+          catch (e) {
+            if (item.annotationComment === text) item.annotationComment = current;
+            throw e;
+          }
+        });
+        session.base = text;
+        return true;
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] comment save failed: ' + e);
+        return false;
+      }
+    };
+    const pending = (previous || Promise.resolve()).then(save);
+    this._commentWrites.set(id, pending);
+    pending.finally(() => {
+      if (this._commentWrites.get(id) === pending) this._commentWrites.delete(id);
+    });
+    return pending;
+  },
+
+  /** Capture the last input synchronously, including during tab teardown. */
+  async _saveAndCloseAnnotationCommentOverlay(state, interactive = false) {
+    const session = state._commentSession;
     clearTimeout(state._commentAutosaveTimer);
     state._commentAutosaveTimer = null;
-    this._disarmAnnotationPopupGuard(state);
-    try {
-      if (key && text !== null) {
-        const item = await this._getAnnotationItemForSave(state);
-        if (!item) {
-          try { zvLogFile('[ZoteroVim] comment save FAILED: annotation not resolved key=' + key); } catch (_) {}
-          return false;
-        }
-        if (!item.deleted && (item.annotationComment || '') !== text) {
-          item.annotationComment = text;
-          await item.saveTx();
-          try { zvLogFile('[ZoteroVim] comment saved key=' + key + ' len=' + text.length); } catch (_) {}
-        }
+    if (session) {
+      try {
+        const value = state._commentOverlayInput?.value;
+        if (typeof value === 'string') session.text = value;
+      } catch (_) {} // The input listener retained the draft before the wrapper died.
+    }
+    const text = session?.text;
+    const saved = session ? this._queueCommentWrite(session) : true;
+    if (interactive && session) {
+      const ok = await saved;
+      if (state._commentSession !== session || text !== session.text) return false;
+      // On conflict leave the draft available for copying. A second Esc discards it.
+      if (!ok && session.failedText !== text) {
+        session.failedText = text;
+        return false;
       }
-      return true;
-    } catch (e) {
-      Zotero.debug('[ZoteroVim] save annotation comment error: ' + e);
-      try { zvLogFile('[ZoteroVim] comment save error: ' + e); } catch (_) {}
+    }
+    state._commentSession = null;
+    try { state._commentOverlay?.remove(); } catch (_) {}
+    state._commentOverlay = null;
+    state._commentOverlayInput = null;
+    this._disarmAnnotationPopupGuard(state);
+    if (!interactive && session && !await saved) {
+      const { id, key, parentID, base } = session;
+      this._commentDrafts.set(id, { id, key, parentID, base, text });
       return false;
     }
+    return saved;
   },
 
-  /**
-   * Debounced autosave (2 s after the last keystroke) so an unexpected
-   * window switch never loses the typed comment.
-   */
   _scheduleAnnotationCommentAutosave(state) {
+    const session = state._commentSession;
     clearTimeout(state._commentAutosaveTimer);
     state._commentAutosaveTimer = setTimeout(async () => {
-      try {
-        const ta = state._commentOverlayInput;
-        const key = state.lastAnnotationKey;
-        if (!ta || !key) return;
-        const item = await this._getAnnotationItemForSave(state);
-        if (!item || item.deleted) return;
-        if ((item.annotationComment || '') !== ta.value) {
-          item.annotationComment = ta.value;
-          await item.saveTx();
-        }
-      } catch (_) {}
+      if (!session || state._commentSession !== session) return;
+      if (!await this._queueCommentWrite(session) && state._commentSession === session) {
+        this._showStatus(state, this._isZhLocale() ? '评论未保存，请先复制草稿'
+          : 'Comment not saved. Copy your draft first.', 3500);
+      }
     }, 2000);
   },
 
@@ -7637,7 +7791,7 @@ Object.assign(ZoteroVim, {
    *      quoted text) and focus its textarea ? the textarea receives
    *      keystrokes and IME composition natively.
    *   4. A gentle watchdog keeps the textarea focused (never while an IME
-   *      composition is active).  Escape saves via saveTx, closes the
+   *      composition is active).  Escape queues the save, closes the
    *      overlay and returns to normal mode; a 2 s autosave is a safety net.
    */
   async _enterAnnotationInsertMode(state, reader, opts = null) {
@@ -7662,12 +7816,16 @@ Object.assign(ZoteroVim, {
     // key passed to Zotero.Items.get() returns false (IDs only), which left
     // the overlay permanently empty.
     const item = opts?.item || await this._resolveAnnotationItem(reader, key);
+    const pending = this._commentWrites.get(item?.id);
+    if (pending) await pending;
     if (state._insertSessionID !== mySession || state.mode !== 'insert') return;
 
-    state._commentItemID = item?.id || null;
-    state._commentLibraryID = item?.libraryID || null;
-    if (!item) {
-      Zotero.debug('[ZoteroVim] annotation item not resolved key=' + key);
+    if (!item || item.deleted || ir?._state?.readOnly || item.annotationIsExternal
+        || item.isEditable?.() === false
+        || (!opts?.item && this._selectedAnnotationKey(state, reader) !== key)) {
+      this._setMode(state, 'normal');
+      this._showStatus(state, this._isZhLocale() ? '无法编辑此标注' : 'Annotation unavailable');
+      return;
     }
     let commentText = '';
     let quotedText = '';
@@ -7698,7 +7856,8 @@ Object.assign(ZoteroVim, {
 
     const pdfWin = opts?.pdfWin || this._activeReaderPdfWin?.(reader)
       || state.activePdfWin || state.pdfWin;
-    this._createAnnotationCommentOverlay(state, pdfWin, key, commentText, quotedText);
+    state._commentSession = this._startCommentSession(item, pdfWin, commentText);
+    this._createAnnotationCommentOverlay(state, pdfWin, key, state._commentSession.text, quotedText);
     const ta = state._commentOverlayInput;
     this._armAnnotationPopupGuard(state, reader);
 
@@ -7778,45 +7937,51 @@ Object.assign(ZoteroVim, {
     return null;
   },
 
-  /**
-   * Delete the annotation currently selected with [a / ]a.
-   * Clears the reader selection first, then calls eraseTx() on the item.
-   */
-  async _deleteAnnotation(state, reader) {
-    const key = state.lastAnnotationKey;
-    if (!key) {
-      this._showStatus(state, '✗ navigate first with [a / ]a', 2000);
-      return;
-    }
+  _deleteTargetSnapshot(reader, pdfWin) {
     try {
-      const attachment = Zotero.Items.get(reader.itemID);
-      if (!attachment) {
-        this._showStatus(state, '✗ no attachment', 2000); return;
+      const data = reader._internalReader._state;
+      const ids = data.selectedAnnotationIDs;
+      if (ids?.length !== 1) return null;
+      const annotations = data.annotations || this._readerHistoryView(reader, pdfWin)?._annotations;
+      const a = annotations?.find(item => item.id === ids[0]);
+      if (!a || a.readOnly || a.isExternal || data.readOnly) return null;
+      return JSON.stringify([a.id, a.dateModified, a.position, a.text, a.comment, a.color]);
+    } catch (_) { return null; }
+  },
+
+  /** Delete through Zotero's own undoable annotation manager, never by cached key. */
+  async _deleteAnnotation(state, reader) {
+    const warn = () => this._showStatus(state, this._isZhLocale()
+      ? '未删除，请只选中一条可编辑的标注' : 'Not deleted. Select one editable annotation.', 2200);
+    try {
+      const ir = reader._internalReader;
+      const key = ir?._state?.selectedAnnotationIDs?.[0];
+      const item = this._annotationStyleTarget(state, reader);
+      if (!key || !item || item.key !== key || item.parentID !== reader.itemID
+          || this._commentWrites.has(item.id) || typeof ir.deleteAnnotations !== 'function') {
+        return warn();
       }
+      const view = this._readerHistoryView(reader, state.activePdfWin || state.pdfWin);
+      const annotations = ir._state.annotations || view?._annotations;
+      const native = annotations?.find(a => a.id === key);
+      if (!native || native.readOnly || native.isExternal || view?._readOnly
+          || (item.createdByUserID && item.libraryID !== Zotero.Libraries?.userLibraryID
+            && item.createdByUserID !== Zotero.Users.getCurrentUserID())
+          || ir._state.selectedAnnotationIDs.length !== 1
+          || ir._state.selectedAnnotationIDs[0] !== key || Zotero.Items.get(item.id) !== item
+          || item.deleted || item.isEditable?.() !== true) return warn();
 
-      const annotations = attachment.getAnnotations();
-      const target = annotations.find(a => a.key === key);
-      if (!target) {
-        this._showStatus(state, '✗ annotation not found', 2000); return;
-      }
-
-      // Clear reader selection before deleting.
-      const Cu       = Components.utils;
-      const readerWin = reader._iframeWindow;
-      try {
-        if (typeof reader._internalReader?.setSelectedAnnotations === 'function' && readerWin) {
-          reader._internalReader.setSelectedAnnotations(Cu.cloneInto([], readerWin));
-        }
-      } catch (_) {}
-
-      state.lastAnnotationKey = null;
-      await target.eraseTx();
-
-      this._showStatus(state, '✓ annotation deleted', 1500);
-      Zotero.debug('[ZoteroVim] deleted annotation key=' + key);
+      const ids = Components.utils.cloneInto([key], reader._iframeWindow);
+      const deleted = await ir.deleteAnnotations(ids);
+      if (deleted === 0 || deleted === false) return warn();
+      if (state.lastAnnotationKey === key) state.lastAnnotationKey = null;
+      if (state._disposed) return;
+      state.lastReaderChange = { action: 'deleteAnnotation', count: 1 };
+      const undo = ir.canUndo ? (Zotero.isMac ? ' · Cmd+Z' : ' · Ctrl+Z') : '';
+      this._showStatus(state, (this._isZhLocale() ? '已删除标注' : 'Annotation deleted') + undo);
     } catch (e) {
       Zotero.debug('[ZoteroVim] _deleteAnnotation error: ' + e);
-      this._showStatus(state, '✗ ' + String(e).slice(0, 35), 3000);
+      if (!state._disposed) warn();
     }
   },
 

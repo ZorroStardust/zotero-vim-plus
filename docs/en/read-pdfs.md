@@ -21,6 +21,13 @@ before entering a reader command.
 | `5G` | Go to page 5 |
 | `Ctrl+o` / `Ctrl+i` | Go back / forward through reading positions |
 
+By default, history stays in the current pane. To follow jumps across PDFs,
+enable **Use Ctrl+o / Ctrl+i across PDF tabs** under **Reader** in preferences
+or the `Space p` panel. Switch from paper A to B, press `Ctrl+o` to return to A,
+then `Ctrl+i` to revisit B. Each window keeps up to 100 positions and skips
+closed tabs. Scrolling updates the current position. A new jump after going
+back clears the forward history.
+
 Reading history records jumps such as opening an outline entry. To return to an
 exact spot after scrolling, set a mark with `ma`. Jump back by typing a backtick
 followed by `a`. Press `Space m` to see your marks. To keep them after restart, enable

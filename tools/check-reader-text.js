@@ -264,7 +264,6 @@ check('dot repeats only the last annotation-changing reader action', () => {
 
     state.selectionParams = null;
     pdfWin.getSelection = () => ({ isCollapsed: true, toString: () => '' });
-    z._lastSelectionParams = null;
     z._executeAction('underlineBlue', reader, state, pdfWin);
     assert.equal(state.lastReaderChange.action, 'underlineRed');
   } finally {

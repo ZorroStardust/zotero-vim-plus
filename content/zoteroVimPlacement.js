@@ -661,7 +661,6 @@
     z._closePlacement(state);
     state.lastAnnotationKey = id;
     state.selectionParams = null;
-    z._lastSelectionParams = null;
     z._setMode(state, 'normal');
     pdfWin.getSelection()?.removeAllRanges();
     pdfWin.focus();

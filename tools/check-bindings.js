@@ -51,6 +51,7 @@ const ids = Object.fromEntries([
   ['zv-scroll-step', 'input'], ['zv-language', 'select'], ['zv-save', 'button'],
   ['zv-nav-hints-keys', 'small'], ['zv-nav-flash-keys', 'small'],
   ['zv-nav-hints', 'input'], ['zv-nav-flash', 'input'], ['zv-slash-flash', 'checkbox'],
+  ['zv-reader-jumplist', 'checkbox'],
   ['zv-save-status', 'span'], ['zv-reset-bindings', 'button'],
 ].map(([id, tag]) => [id, element(tag)]));
 const doc = {
@@ -80,6 +81,16 @@ let pass = 0;
 function check(label, fn) { fn(); pass++; console.log('  ok  ' + label); }
 
 context._zvInit();
+check('PDF jumplist is opt-in and toggles live without changing bindings', () => {
+  const checkbox = ids['zv-reader-jumplist'];
+  assert.equal(checkbox.checked, false);
+  for (const enabled of [true, false]) {
+    checkbox.checked = enabled;
+    checkbox.listeners[enabled ? 'command' : 'click']();
+    assert.equal(z.getPref('reader.jumplist', null), enabled);
+    assert.equal(saved(), '');
+  }
+});
 check('default table validates; resetting saves no redundant overrides', () => {
   assert.deepEqual(plain(context._zvReadTable()), plain(z.DEFAULT_BINDINGS));
   assert.equal(context._zvSaveBindings(), true);

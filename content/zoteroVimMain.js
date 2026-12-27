@@ -571,11 +571,36 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  _delegateToMainWindow(action, count) {
-    const entry = [...this._mainWindowState.entries()][0];
-    if (!entry) return;
-    const [mainWin, mainState] = entry;
-    this._executeMainAction(action, mainWin, mainState, count);
+  _delegateToMainWindow(action, count, reader) {
+    const owner = reader?._iframe?.ownerDocument?.defaultView || reader?._window;
+    // A detached reader on older Zotero versions has no main-window state.
+    const windows = this._mainWindowState;
+    let state = windows.get(owner) || windows.get(reader?._window);
+    if (!state && windows.size === 1) state = windows.values().next().value;
+    if (!state) state = windows.get(Zotero.getMainWindow?.());
+    if (state) this._executeMainAction(action, state.win, state, count);
+  },
+
+  /**
+   * Resolve a base ID in the current library tab. In Zotero 11 the unsuffixed
+   * document ID belongs to the first tab, even when a different tab is active.
+   */
+  _libraryElement(win, id) {
+    const pane = win?.ZoteroPane;
+    if (pane && 'libraryView' in pane) return pane.libraryView?.getElement(id) ?? null;
+    return win?.document?.getElementById(id);
+  },
+
+  /** Resolve the focusable table, including dynamic IDs assigned by Zotero. */
+  _libraryTree(win, panel) {
+    const collections = panel === 'collections';
+    const view = collections ? win.ZoteroPane?.collectionsView : win.ZoteroPane?.itemsView;
+    const id = view?.id || (collections ? 'collection-tree' : 'item-tree-main-default');
+    const table = this._libraryElement(win, id);
+    if (table) return table;
+    const hostID = collections ? 'zotero-collections-tree' : 'zotero-items-tree';
+    const host = this._libraryElement(win, hostID);
+    return host?.querySelector?.('.virtualized-table') || view?.tree || view?.domEl || host;
   },
 
   _mainSyncFocusedPanel(win, winState) {
@@ -599,31 +624,22 @@ Object.assign(ZoteroVim, {
       return false;
     };
 
-    const collectionTargets = [
-      cv?.tree,
-      cv?.domEl,
-      win?.document?.getElementById(cv?.id || 'collection-tree'),
-      win?.document?.getElementById('zotero-collections-tree'),
-      win?.document?.querySelector('#zotero-collections-tree .virtualized-table'),
-    ].filter(Boolean);
-
-    const itemTargets = [
-      iv?.tree,
-      iv?.domEl,
-      win?.document?.getElementById(iv?.id || 'item-tree-main-default'),
-      win?.document?.getElementById('zotero-items-tree'),
-      win?.document?.querySelector('#zotero-items-tree .virtualized-table'),
-    ].filter(Boolean);
-
     if (active) {
-      for (const target of collectionTargets) {
-        if (isWithin(target, active)) return 'collections';
+      // Legacy trees may receive focus before their view object is available.
+      if (!zp || !('libraryView' in zp)) {
+        if (['collection-tree', 'zotero-collections-tree'].includes(active.id)) return 'collections';
+        if (['item-tree-main-default', 'zotero-items-tree'].includes(active.id)) return 'items';
       }
-      for (const target of itemTargets) {
-        if (isWithin(target, active)) return 'items';
+      if (isWithin(cv?.tree, active) || isWithin(cv?.domEl, active)
+          || isWithin(this._libraryTree(win, 'collections'), active)
+          || isWithin(this._libraryElement(win, 'zotero-collections-tree'), active)) {
+        return 'collections';
       }
-      if (active.id === 'collection-tree' || active.id === 'zotero-collections-tree') return 'collections';
-      if (active.id === 'item-tree-main-default' || active.id === 'zotero-items-tree') return 'items';
+      if (isWithin(iv?.tree, active) || isWithin(iv?.domEl, active)
+          || isWithin(this._libraryTree(win, 'items'), active)
+          || isWithin(this._libraryElement(win, 'zotero-items-tree'), active)) {
+        return 'items';
+      }
     }
 
     if (strict) return null;
@@ -4059,17 +4075,15 @@ Object.assign(ZoteroVim, {
   },
 
   _mainRefocusCollectionsTree(win, cv) {
-    const doc = win?.document;
-    const target = cv?.tree
-      || doc?.getElementById('collection-tree')
-      || doc?.querySelector('#zotero-collections-tree .virtualized-table')
-      || doc?.getElementById('zotero-collections-tree');
-    try { cv?.focus?.(); } catch (_) {}
-    try { target?.focus?.(); } catch (_) {}
-    setTimeout(() => {
+    const tab = win.Zotero_Tabs?.selectedID;
+    const focus = () => {
+      if (win.closed || win.Zotero_Tabs?.selectedID !== tab
+          || win.ZoteroPane?.collectionsView !== cv) return;
       try { cv?.focus?.(); } catch (_) {}
-      try { target?.focus?.(); } catch (_) {}
-    }, 30);
+      try { this._libraryTree(win, 'collections')?.focus?.(); } catch (_) {}
+    };
+    focus();
+    setTimeout(focus, 30);
   },
 
   _mainTreeCollapse(win, winState) {
@@ -4144,15 +4158,7 @@ Object.assign(ZoteroVim, {
 
   _mainFocusPanel(win, winState, panel) {
     try {
-      const target = panel === 'collections'
-        ? (win.ZoteroPane?.collectionsView?.tree
-          || win.document.getElementById('collection-tree')
-          || win.document.querySelector('#zotero-collections-tree .virtualized-table')
-          || win.document.getElementById('zotero-collections-tree'))
-        : (win.ZoteroPane?.itemsView?.tree
-          || win.document.getElementById('item-tree-main-default')
-          || win.document.querySelector('#zotero-items-tree .virtualized-table')
-          || win.document.getElementById('zotero-items-tree'));
+      const target = this._libraryTree(win, panel);
       if (target?.focus) target.focus();
       winState.activePanelFocus = panel;
       if (panel === 'collections') {
@@ -4322,6 +4328,9 @@ Object.assign(ZoteroVim, {
         const winState = this._mainWindowState.get(win);
         if (!winState) return;
 
+        // A slash search started after the tab switch owns focus until it finishes.
+        if (winState._librarySearch
+            && this._librarySearchCurrent(win, winState, winState._librarySearch)) return;
         try { active.blur?.(); } catch (_) {}
         const panel = this._mainSyncFocusedPanel(win, winState);
         this._mainFocusPanel(win, winState, panel === 'collections' ? 'collections' : 'items');
@@ -4332,21 +4341,7 @@ Object.assign(ZoteroVim, {
   },
 
   _mainFocusSearch(win) {
-    try {
-      if (this._mainOpenItemSearch) {
-        this._mainOpenItemSearch(win, this._mainWindowState.get(win));
-        return;
-      }
-      const el = win.document.getElementById('zotero-tb-search')?.searchTextbox ||
-                 win.document.getElementById('zotero-tb-search-textbox') ||
-                 win.document.querySelector('#zotero-tb-search-input') ||
-                 win.document.querySelector('#zotero-tb-search input') ||
-                 win.document.querySelector('#zotero-tb-search');
-      if (el) { el.focus(); el.select(); }
-      else Zotero.debug('[ZoteroVim] _mainFocusSearch: search input not found');
-    } catch (e) {
-      Zotero.debug('[ZoteroVim] _mainFocusSearch error: ' + e);
-    }
+    this._mainOpenItemSearch(win, this._mainWindowState.get(win));
   },
 
   _mainYankCitekey(win, winState) {

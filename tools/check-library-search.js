@@ -181,6 +181,20 @@ function fixture() {
     listeners, mountLibraryRows };
 }
 
+// The real document keeps the first tab's unsuffixed IDs. Move the fixture's
+// working controls to a second tab and leave unrelated controls in the first.
+function activateSecondTab(f) {
+  const elements = new Map(f.ids);
+  f.win.Zotero_Tabs.selectedID = 'tab-B';
+  f.win.Zotero_Tabs.selectedIsLibrary = true;
+  f.win.ZoteroPane.libraryView = { getElement: id => elements.get(id) || null };
+  for (const [id, node] of elements) {
+    node.id = id + '-tab-B';
+    f.element(node.localName, id);
+  }
+  return elements;
+}
+
 async function settle() { for (let i = 0; i < 15; i++) await Promise.resolve(); }
 let cases = 0;
 async function test(name, run) {
@@ -188,6 +202,92 @@ async function test(name, run) {
 }
 
 (async () => {
+  await test('item search and focus stay in the second library tab', async f => {
+    activateSecondTab(f);
+    f.itemTree.focus(); f.key('/'); f.type('robot');
+    assert.equal(f.doc.activeElement, f.itemSearch);
+    assert.equal(f.ids.get('zotero-tb-search-textbox').value, '');
+    f.key('Enter'); await settle();
+    assert.equal(f.searches.at(-1).query, 'robot');
+    assert.equal(f.doc.activeElement, f.itemTree);
+  });
+  await test('collection search leaves the first tab button and filter alone', async f => {
+    const elements = activateSecondTab(f);
+    f.collectionTree.focus(); f.key('/'); f.type('child');
+    assert.equal(f.doc.activeElement, f.collectionSearch);
+    assert.equal(elements.get('zotero-tb-collections-search').style.display, 'none');
+    assert.equal(f.ids.get('zotero-tb-collections-search').style.display, undefined);
+    assert.equal(f.ids.get('zotero-collections-search').value, '');
+    f.key('Escape'); await settle();
+    assert.equal(f.doc.activeElement, f.collectionTree);
+  });
+  await test('a missing or unloaded library never borrows a background input', f => {
+    const elements = activateSecondTab(f);
+    elements.delete('zotero-tb-search');
+    elements.delete('zotero-tb-search-textbox');
+    assert.ok(!f.z._librarySearchControls(f.win).items);
+    f.win.ZoteroPane.libraryView = null;
+    assert.ok(!f.z._librarySearchControls(f.win).collections);
+    f.win.Zotero_Tabs.selectedIsLibrary = false;
+    f.itemSearch.inputField.focus();
+    assert.ok(!f.key('l', { ctrlKey: true }).defaultPrevented);
+    assert.equal(f.searches.length, 0);
+  });
+  await test('hints use visible rows from the second library tab', f => {
+    activateSecondTab(f);
+    f.mountLibraryRows(f.iv, 5, 0, 100);
+    f.itemTree.focus(); f.key('f');
+    assert.equal(f.state._mainLibraryHints.tree, f.itemTree);
+    f.key('s');
+    assert.equal(f.iv.selection.focused, 1);
+  });
+  await test('Ctrl+h/l cycle only the originating window search mode', f => {
+    const key = 'search.quicksearch-mode';
+    const other = {};
+    const modes = new Map([[other, 'fields'], [f.win, 'titleCreatorYear']]);
+    const prefs = f.context.Zotero.Prefs;
+    prefs.getForWindow = (win, name) => {
+      assert.equal(name, key);
+      return modes.get(win);
+    };
+    prefs.setForWindow = (win, name, mode) => {
+      assert.equal(name, key);
+      modes.set(win, mode);
+    };
+    f.host.updateMode = () => { f.host.radioValue = modes.get(f.win); };
+    f.itemSearch.inputField.focus();
+    f.key('h', { ctrlKey: true });
+    assert.equal(f.host.radioValue, 'everything');
+    f.key('l', { ctrlKey: true });
+    assert.equal(modes.get(f.win), 'titleCreatorYear');
+    assert.equal(modes.get(other), 'fields');
+    assert.equal(f.preferences.get(key), 'fields');
+  });
+  await test('reader commands follow their window after a tab move', f => {
+    const second = {};
+    f.z._mainWindowState.set(second, { win: second });
+    const calls = [];
+    f.z._executeMainAction = (action, win, state) => calls.push([action, win, state.win]);
+    const reader = { _window: f.win, _iframe: { ownerDocument: { defaultView: second } } };
+    f.z._executeAction('mainFuzzyAll', reader, { mode: 'normal' }, {});
+    assert.deepEqual(calls, [['mainFuzzyAll', second, second]]);
+  });
+  await test('delayed collection focus cannot jump back to a background tab', f => {
+    f.z._mainRefocusCollectionsTree(f.win, f.cv);
+    f.win.Zotero_Tabs.selectedID = 'tab-B';
+    f.itemTree.focus();
+    for (const fn of f.timers.values()) fn();
+    assert.equal(f.doc.activeElement, f.itemTree);
+  });
+  await test('delayed tab recovery leaves an explicit slash search focused', async f => {
+    f.z._focusReaderContent = async () => false;
+    f.itemTree.focus(); f.key('/');
+    f.itemSearch.closest = () => f.host;
+    f.itemSearch.blur = () => f.itemTree.focus();
+    f.z._recoverMainTabFocusAfterSwitch(f.win);
+    await settle();
+    assert.equal(f.doc.activeElement, f.itemSearch);
+  });
   await test('collection / enables native input immediately without a delayed click', f => {
     f.collectionTree.focus();
     assert.equal(f.key('/').defaultPrevented, true);

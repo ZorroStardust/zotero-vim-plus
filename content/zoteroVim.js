@@ -3153,7 +3153,7 @@ var ZoteroVim = {
         case 'mainClosePDF':
         case 'mainPrevTab':
         case 'mainNextTab':
-          this._delegateToMainWindow(action, count); break;
+          this._delegateToMainWindow(action, count, reader); break;
 
         case 'toggleReaderSplitHorizontal':
           this._toggleReaderSplit(state, reader, 'horizontal'); break;

@@ -6,13 +6,13 @@ Object.assign(ZoteroVim, {
   // ── Native controls and focus ─────────────────────────────────────────────
 
   _librarySearchControls(win) {
-    const doc = win.document;
-    const host = doc.getElementById('zotero-tb-search');
-    const items = host?.searchTextbox || doc.getElementById('zotero-tb-search-textbox')
-      || doc.getElementById('zotero-tb-search-input')
+    const host = this._libraryElement(win, 'zotero-tb-search');
+    const items = host?.searchTextbox || this._libraryElement(win, 'zotero-tb-search-textbox')
+      || this._libraryElement(win, 'zotero-tb-search-input')
       || host?.querySelector('input, search-textbox, textbox')
       || (host?.inputField ? host : null);
-    return { host, items, collections: doc.getElementById('zotero-collections-search') };
+    const collections = this._libraryElement(win, 'zotero-collections-search');
+    return { host, items, collections };
   },
 
   /** Follow open shadow roots; querySelector on the outer document cannot reach these inputs. */
@@ -56,7 +56,7 @@ Object.assign(ZoteroVim, {
 
   _mainOpenCollectionSearch(win, state) {
     const { collections } = this._librarySearchControls(win);
-    const button = win.document.getElementById('zotero-tb-collections-search');
+    const button = this._libraryElement(win, 'zotero-tb-collections-search');
     if (!collections || !button || !win.ZoteroPane?.collectionsView?.setFilter) {
       // Older Zotero versions have no native collection filter.
       this._openFuzzyPicker(win, state, 'collections');
@@ -109,6 +109,7 @@ Object.assign(ZoteroVim, {
 
   /** Return true for native search/menu ownership, even for ordinary typing. */
   _onLibrarySearchKeyDown(event, win, state) {
+    if (win.Zotero_Tabs?.selectedIsLibrary === false) return false;
     const controls = this._librarySearchControls(win);
     const path = event.composedPath?.() || [event.target];
     // Native mode popup keys must reach Gecko, including Enter/Escape and J/K.
@@ -146,15 +147,20 @@ Object.assign(ZoteroVim, {
   _cycleLibrarySearchMode(win, direction, { host }) {
     try {
       const modes = this.ITEM_SEARCH_MODES;
-      const current = Zotero.Prefs.get('search.quicksearch-mode');
+      const pref = 'search.quicksearch-mode';
+      const prefs = Zotero.Prefs;
+      const perWindow = typeof prefs.getForWindow === 'function'
+        && typeof prefs.setForWindow === 'function';
+      const current = perWindow ? prefs.getForWindow(win, pref) : prefs.get(pref);
       const index = Math.max(0, modes.findIndex(([mode]) => mode === current));
       const [mode, english, chinese] = modes[(index + direction + modes.length) % modes.length];
       if (typeof host?.updateMode === 'function') {
-        Zotero.Prefs.set('search.quicksearch-mode', mode);
+        if (perWindow) prefs.setForWindow(win, pref, mode);
+        else prefs.set(pref, mode);
         host.updateMode();
       } else {
         const menu = host?.searchModePopup
-          || win.document.getElementById('zotero-tb-search-menu');
+          || this._libraryElement(win, 'zotero-tb-search-menu');
         const item = menu?.querySelector('menuitem[value="' + mode + '"]');
         if (!item?.doCommand) return;
         item.doCommand();
@@ -250,10 +256,7 @@ Object.assign(ZoteroVim, {
     const viewName = collections ? 'collectionsView' : 'itemsView';
     const view = win.ZoteroPane?.[viewName];
     const defaultID = collections ? 'collection-tree' : 'item-tree-main-default';
-    const hostID = collections ? 'zotero-collections-tree' : 'zotero-items-tree';
-    const tree = doc.getElementById(view?.id || defaultID)
-      || doc.querySelector('#' + hostID + ' .virtualized-table')
-      || doc.getElementById(defaultID) || view?.domEl;
+    const tree = this._libraryTree(win, panel);
     const session = { tree, view, viewName, tabID: win.Zotero_Tabs?.selectedID, prefix: '' };
     if (!view?.selection || !this._mainLibraryHintsCurrent(win, session)) return;
 

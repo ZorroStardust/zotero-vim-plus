@@ -198,6 +198,33 @@ complete flattened outline. Tree loads belong to their overlay instance through
 `_outlineExplorerLoad`; closing or replacing it invalidates both outline fetches
 and delayed destination resolution before they can update a newer tree.
 
+**Cited references (Space f r).** In Zotero 11.0, `PDFDocumentData._loadLinks`
+shares the primary PDF's `getLegacyLinks()` result via `_pdfLinkScan.promise`.
+Each view exposes the sparse results at `_documentData._links`. Its `_pdfPages`
+can lose pages as they leave the viewport. In the bundled PDF.js worker,
+`scanLegacyDocument` limits reference matching to 100 pages. Its separate
+50-page limit applies to other inferred internal links. Index only `citation`
+overlays, group by bibliography position and deduplicate by source position.
+A group can cite several works. Never include the `reference` overlays in
+occurrence counts. Cache the completed index per PDF document, recompute
+proximity for each popup and resample partial page overlays on each open.
+
+To verify, open a numbered paper without scrolling to the bibliography.
+Search for the same work by number and author from two different pages.
+Check the highlighted body marker, split ownership, and `Ctrl+o` return.
+Also try a PDF without citation overlays or named bibliography links and
+cancel a pending scan with `Esc`. Run `node tools/check-reader-outline-picker.js`
+for the split, cache, fallback and cancellation fixtures.
+
+**Page grid (Space z g).** The grid uses the outline picker's input guards,
+pane lifecycle and history commit. `zoteroVimPageGrid.js` renders the current
+nine pages in order of distance from the selection, one PDF.js task at a time.
+The grid owns its canvases and keeps up to 18 for paging back. It does not
+change the sidebar thumbnail queue. Keep the viewport and canvas context in
+the PDF iframe when calling `render`. Check that flipping groups, switching tabs
+or closing a split cancels obsolete work, and that `Esc` preserves the original
+position and zoom.
+
 **Enter opening the annotation popup (Zotero 9).**  The popup is opened by
 `PdfView._handleKeyDown()` — a bound capture listener on the PDF iframe
 window registered before the plugin's listeners — which handles plain

@@ -8,6 +8,23 @@
  */
 
 Object.assign(ZoteroVim, {
+  /** Zoom only the pane that received the key, even when the outline owns focus. */
+  _zoomReaderPdf(state, reader, pdfWin, action) {
+    const view = this._readerSplitForWindow(reader, pdfWin)?.view;
+    const app = pdfWin?.PDFViewerApplication;
+    if (!view || !app?.pdfDocument || !app.pdfViewer) {
+      this._showStatus(state, this._isZhLocale() ? '请先加载 PDF' : 'Zoom needs a loaded PDF');
+      return;
+    }
+    this._stopSmoothHoldScroll(state, pdfWin);
+    const method = action === 'zoomFitPage' ? 'zoomPageHeight'
+      : action === 'zoomFitWidth' ? 'zoomPageWidth' : action;
+    if (typeof view[method] === 'function') view[method]();
+    else if (action === 'zoomIn' || action === 'zoomOut') app[action]();
+    // Zotero's PDF zoomReset defaults to page width.
+    else app.pdfViewer.currentScaleValue = action === 'zoomFitPage' ? 'page-fit' : 'page-width';
+  },
+
   /** Open Zotero's own appearance popup so theme changes use its normal preferences path. */
   _openReaderThemePicker(state, reader, pdfWin) {
     const doc = reader._iframeWindow?.document;
@@ -640,17 +657,25 @@ Object.assign(ZoteroVim, {
   },
 
   /**
-   * Both <space>fh and tree-local / open this picker in the originating PDF
+   * Headings, captions and cited references share one picker in the originating
    * pane. Hiding the existing tree preserves its nodes, selection and scroll.
    * Async results belong to this popup instance and are ignored after closing.
    */
-  async _openReaderOutlinePicker(state, reader, pdfWin, fromOutline = false, captions = false) {
+  async _openReaderOutlinePicker(state, reader, pdfWin, fromOutline = false, kind = 'headings') {
     if (state._outlinePicker) {
       state._outlinePicker.input.focus();
       return;
     }
     const app = pdfWin?.PDFViewerApplication;
     const readingMode = this._isReadingModeDocument?.(pdfWin?.document);
+    const zh = this._isZhLocale();
+    const captions = kind === 'captions';
+    const references = kind === 'references';
+    if (references && (readingMode || !app?.pdfDocument)) {
+      this._showStatus(state, zh ? '请在已加载的原始 PDF 中搜索引用文献'
+        : 'Search cited references in the original PDF view', 1800);
+      return;
+    }
     if (!readingMode && !app?.pdfDocument) {
       this._showStatus(state, app ? 'PDF is still loading'
         : 'Search is only available in PDF readers', 1500);
@@ -658,7 +683,6 @@ Object.assign(ZoteroVim, {
     }
     const doc = pdfWin.document;
     const h = tag => doc.createElementNS('http://www.w3.org/1999/xhtml', tag);
-    const zh = this._isZhLocale();
     const overlay = h('div');
     overlay.id = 'zv-outline-picker';
     overlay.style.cssText =
@@ -671,7 +695,9 @@ Object.assign(ZoteroVim, {
       'box-shadow:0 16px 48px rgba(0,0,0,0.6);font:13px/1.4 sans-serif;';
     const input = h('input');
     input.type = 'text';
-    input.placeholder = captions ? (zh ? '搜索 PDF 图表题注…' : 'Search PDF captions…')
+    input.placeholder = references ? (zh ? '搜索引用文献的作者、标题、年份或编号…'
+      : 'Search cited references by author, title, year or number…')
+      : captions ? (zh ? '搜索 PDF 图表题注…' : 'Search PDF captions…')
       : (zh ? '搜索 PDF 目录标题…' : 'Search PDF headings…');
     input.setAttribute('aria-label', input.placeholder);
     input.style.cssText =
@@ -688,7 +714,7 @@ Object.assign(ZoteroVim, {
     for (const node of [input, list, status]) modal.appendChild(node);
     overlay.appendChild(modal);
     const popup = {
-      overlay, input, list, status, pdfWin, reader, state, zh, captions,
+      overlay, input, list, status, pdfWin, reader, state, zh, captions, references,
       pdfDoc: app?.pdfDocument || null,
       readingMode,
       doc: pdfWin.document,
@@ -717,7 +743,9 @@ Object.assign(ZoteroVim, {
     this._renderReaderOutlinePicker(popup);
     input.focus();
     try {
-      if (captions) {
+      if (references) {
+        popup.items = await this._readerReferenceItems(popup);
+      } else if (captions) {
         const entries = readingMode
           ? (await this._reflowCaptionTargets(state, reader, pdfWin))
             .filter(entry => entry.element?.isConnected)
@@ -752,7 +780,8 @@ Object.assign(ZoteroVim, {
       }
     } catch (e) {
       Zotero.debug('[ZoteroVim] _openReaderOutlinePicker error: ' + e);
-      popup.error = captions ? (zh ? '题注加载失败' : 'Error loading captions')
+      popup.error = references ? (zh ? '引用文献加载失败' : 'Error loading references')
+        : captions ? (zh ? '题注加载失败' : 'Error loading captions')
         : (zh ? '目录加载失败' : 'Error loading outline');
     }
     if (state._outlinePicker !== popup) return;
@@ -793,7 +822,11 @@ Object.assign(ZoteroVim, {
     if (popup.loading || popup.error || !popup.filtered.length) {
       const message = h('div');
       message.style.cssText = 'padding:14px;color:var(--zv-theme-muted, #a6adc8);';
-      const messages = popup.captions
+      const messages = popup.references
+        ? (popup.zh ? ['正在索引引用文献…', '无匹配文献', '未识别到正文引用。可用 / 搜索 PDF 正文。']
+          : ['Indexing cited references…', 'No matching references',
+            'No citations detected. Try / to search the PDF text.'])
+        : popup.captions
         ? (popup.zh ? ['正在索引题注…', '无匹配题注', '未找到图表题注']
           : ['Indexing captions…', 'No matching captions', 'No figure or table captions found'])
         : (popup.zh ? ['正在加载目录…', '无匹配标题', '此 PDF 没有目录']
@@ -808,6 +841,7 @@ Object.assign(ZoteroVim, {
       const row = h('div');
       row.style.cssText = 'padding:8px 12px;border-left:3px solid transparent;cursor:pointer;';
       const title = h('div');
+      if (popup.references) title.style.overflowWrap = 'anywhere';
       title.textContent = item.entry.title;
       const context = h('div');
       context.style.cssText = 'font-size:11px;color:var(--zv-theme-muted, #a6adc8);overflow-wrap:anywhere;';
@@ -830,6 +864,7 @@ Object.assign(ZoteroVim, {
 
   /** Moving selection changes styles only; a stationary mouse cannot reset it. */
   _updateReaderOutlinePickerSelection(popup) {
+    if (popup.referenceHelp) popup.status.textContent = popup.referenceHelp;
     popup.rows.forEach((row, index) => {
       row.style.backgroundColor = index === popup.selected ? 'var(--zv-theme-control, #313244)' : 'transparent';
       row.style.borderLeftColor = index === popup.selected ? 'var(--zv-theme-accent, #89b4fa)' : 'transparent';
@@ -849,6 +884,12 @@ Object.assign(ZoteroVim, {
     if (key === 'escape') {
       event.preventDefault();
       this._closeReaderOutlinePicker(state);
+    } else if (popup.grid) {
+      event.preventDefault();
+      this._onReaderPageGridKey(popup, key);
+    } else if (popup.references && ['ctrl+b', 'ctrl+y', 'ctrl+o', 'ctrl+s'].includes(key)) {
+      event.preventDefault();
+      if (!event.repeat) this._readerReferenceAction(popup, key);
     } else if (key === 'enter' || key === 'return') {
       event.preventDefault();
       this._activateReaderOutlinePicker(state);
@@ -866,7 +907,7 @@ Object.assign(ZoteroVim, {
     // Text, Backspace, clipboard shortcuts and IME retain native input behavior.
   },
 
-  async _activateReaderOutlinePicker(state) {
+  async _activateReaderOutlinePicker(state, bibliography = false) {
     const popup = state._outlinePicker;
     const item = popup?.filtered[popup.selected];
     if (!item || popup.activating) return;
@@ -877,9 +918,18 @@ Object.assign(ZoteroVim, {
     popup.activating = true;
     const isCurrent = () => state._outlinePicker === popup
       && this._reflowOutlinePickerCurrent(popup);
-    const ok = popup.captions
-      ? await this._goToReaderCaption(state, popup.reader, popup.pdfWin, item.entry, isCurrent)
-      : await this._goToReaderHeading(state, popup.reader, popup.pdfWin, item.entry, isCurrent);
+    const { entry } = item;
+    let ok;
+    if (popup.references) {
+      ok = bibliography && entry.dest
+        ? await this._goToReaderOutlineEntry(popup.reader, popup.pdfWin, { dest: entry.dest })
+        : await this._goToReaderCitation(popup,
+          bibliography ? entry.bibliography : entry.source, isCurrent);
+    } else {
+      ok = popup.captions
+        ? await this._goToReaderCaption(state, popup.reader, popup.pdfWin, entry, isCurrent)
+        : await this._goToReaderHeading(state, popup.reader, popup.pdfWin, entry, isCurrent);
+    }
     if (state._outlinePicker !== popup) return;
     if (!this._reflowOutlinePickerCurrent(popup)) {
       this._closeReaderOutlinePicker(state, false);
@@ -890,13 +940,19 @@ Object.assign(ZoteroVim, {
       popup.status.textContent = popup.zh ? '跳转失败 · Esc 返回' : 'Jump failed · Esc back';
       return;
     }
+    if (popup.references) this._rememberReaderCitation(popup, entry, bibliography);
+    if (popup.captions) this._rememberReaderTargetJump(state, popup.pdfWin, entry.kind, entry);
+    this._completeReaderPickerJump(popup);
+  },
+
+  _completeReaderPickerJump(popup) {
+    const { state } = popup;
     this._closeReaderOutlinePicker(state, false);
     this._closeReaderOutlineExplorer(state);
     state.lastAnnotationKey = null;
     this._setMode(state, 'normal');
     state.activePdfWin = popup.pdfWin;
     popup.pdfWin.focus();
-    if (popup.captions) this._rememberReaderTargetJump(state, popup.pdfWin, item.entry.kind, item.entry);
     this._recordReaderHistoryPoint(popup.reader, state, popup.pdfWin);
   },
 
@@ -905,6 +961,8 @@ Object.assign(ZoteroVim, {
     const popup = state._outlinePicker;
     if (!popup) return;
     state._outlinePicker = null;
+    popup.cancelScan?.();
+    if (popup.grid) this._disposeReaderPageGrid(popup);
     popup.overlay.remove();
     const tree = popup.outlineOverlay;
     if (tree && tree === state._outlineExplorerOverlay && tree.isConnected) {
@@ -921,7 +979,7 @@ Object.assign(ZoteroVim, {
   // ── Reader jump targets ────────────────────────────────────────────────────
   // Caption sources and bracket categories follow Zotero Neo v0.3.0.
 
-  /** Keep heading and caption data attached to the PDF document that produced it. */
+  /** Keep headings, captions and references attached to their PDF document. */
   _readerTargetCache(state, pdfWin) {
     const docs = state._readerTargetDocs || (state._readerTargetDocs = new WeakMap());
     const doc = pdfWin.PDFViewerApplication.pdfDocument;

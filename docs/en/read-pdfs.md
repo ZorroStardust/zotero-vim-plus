@@ -34,6 +34,47 @@ followed by `a`. Press `Space m` to see your marks. To keep them after restart, 
 **Persist marks** in the plugin settings. Saved marks normally go in the
 parent item’s Extra field, with device-local storage as a fallback.
 
+## Zoom the focused PDF pane
+
+Press `+` or `=` to zoom in and `-` to zoom out. Use `Space z p` to fit a
+whole page, `Space z w` to fit the width, and `Space z 0` to reset zoom.
+In Zotero 11, resetting PDF zoom fits the width. The other split pane keeps
+its current zoom.
+
+## Browse page thumbnails
+
+Press `Space z g` in the original PDF to preview up to nine pages in a 3×3
+grid. The dot marks the page you started on. Move the selection with
+`h j k l` or the arrow keys, use `Ctrl+d` / `Ctrl+u` to move nine pages, and
+`gg` / `G` for the first or last page. Press `Enter` or click a thumbnail to
+jump in this pane. Press `Esc` to close without moving. The zoom stays unchanged.
+
+## Find where a paper is cited
+
+In the original PDF view, press `Space f r` and type an author, title,
+year or citation number. For example, try `Smith 2020` or `15`. Each row shows
+the detected citation count and PDF pages. Choose a row with `Ctrl+j` /
+`Ctrl+k` or the arrow keys, then press `Enter` to jump to the nearest citation
+in the text. Press `Ctrl+o` to return, or `Esc` to cancel the picker.
+
+| In the reference picker | Action |
+| --- | --- |
+| `Ctrl+b` | Jump to the bibliography entry |
+| `Ctrl+y` | Copy the detected reference text |
+| `Ctrl+o` | Open the DOI or publication URL when available |
+| `Ctrl+s` | Search Google Scholar with the selected reference text |
+
+After jumping with `Enter` or `Ctrl+b`, press `]r` or `[r` in Normal mode to
+cycle through the same work's citations in this pane. Counts work too, for
+example `2]r`. The picker searches the PDF locally. Only `Ctrl+s` sends the
+reference query to Google Scholar.
+
+Results depend on the citations Zotero recognizes. Zotero 11 skips citation
+detection for PDFs over 100 pages. If the full scan is unavailable or empty,
+the picker can use loaded citations or explicit bibliography links in the PDF.
+These results may be incomplete. Scanned images without text or links may
+return no results.
+
 ## Find a term or a section
 
 - To find text, press `/`, type a query, and press `Enter`. Use `n` / `N` to move

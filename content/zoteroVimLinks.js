@@ -123,9 +123,319 @@ Object.assign(ZoteroVim, {
       if (text && /^\d+$/u.test(reference.index) && !/^(?:\[\d+\]|\d+\.)/u.test(text)) {
         text = '[' + reference.index + '] ' + text;
       }
-      references.push({ position, text });
+      references.push({ position, text, reference });
     }
     return references;
+  },
+
+  // ── Cited references ─────────────────────────────────────────────────────
+
+  /** Invert citation groups by bibliography position. Never count a bibliography
+   * overlay as a body occurrence, even if it carries the same references. */
+  _readerCitedReferences(pages, numPages) {
+    const entries = new Map();
+    for (const index of Object.keys(pages || {})) {
+      const overlays = pages[index]?.overlays;
+      if (!Array.isArray(overlays)) continue;
+      for (const overlay of overlays) {
+        if (overlay?.type !== 'citation') continue;
+        const source = this._readerLinkPosition(overlay.position, numPages);
+        if (!source || source.pageIndex !== Number(index)) continue;
+        const key = this._readerLinkPositionKey(source);
+        for (const ref of this._readerCitationReferences(overlay, numPages)) {
+          const id = this._readerLinkPositionKey(ref.position);
+          if (!entries.has(id)) {
+            entries.set(id, {
+              title: ref.text, bibliography: ref.position, sources: new Map(),
+              url: this._readerReferenceURL(ref.text, ref.reference),
+            });
+          }
+          const entry = entries.get(id);
+          if (ref.text.length > entry.title.length) {
+            entry.title = ref.text;
+            entry.url = this._readerReferenceURL(ref.text, ref.reference) || entry.url;
+          }
+          entry.sources.set(key, source);
+        }
+      }
+    }
+    return [...entries.values()].filter(entry => entry.title);
+  },
+
+  /**
+   * Zotero 11 shares a sparse whole-document scan between PDF panes. _pdfPages
+   * only retains loaded pages. Cache the completed scan, never a partial snapshot
+   * of those pages or the choice of nearest occurrence.
+   */
+  async _readerReferenceItems(popup) {
+    const { reader, state, pdfWin, pdfDoc, zh } = popup;
+    const view = this._readerSplitForWindow(reader, pdfWin)?.view;
+    const current = () => state._outlinePicker === popup && this._reflowOutlinePickerCurrent(popup);
+    const cache = this._readerTargetCache(state, pdfWin);
+    let pages = view?._documentData?._links;
+    const scan = reader._internalReader?._pdfLinkScan?.promise;
+    if (!pages && (scan || pdfDoc.getLegacyLinks)) {
+      // The primary pane can be destroyed before Zotero resolves its shared scan.
+      let timer;
+      try {
+        const stop = new Promise(resolve => {
+          popup.cancelScan = () => resolve(null);
+          timer = setTimeout(popup.cancelScan, 15000);
+        });
+        const result = await Promise.race([scan || pdfDoc.getLegacyLinks(), stop]);
+        if (result) pages = Components.utils.waiveXrays?.(result) || result;
+      } catch (e) {
+        Zotero.debug('[ZoteroVim] PDF citation scan: ' + e);
+      } finally {
+        clearTimeout(timer);
+        popup.cancelScan = null;
+      }
+      if (!current()) return [];
+    }
+    if (pages && cache.references?.pages !== pages) {
+      cache.references = { pages, entries: this._readerCitedReferences(pages, pdfDoc.numPages) };
+    }
+    let entries = pages && cache.references?.entries;
+    const partial = !entries?.length;
+    if (partial) {
+      entries = this._readerCitedReferences(view?._pdfPages, pdfDoc.numPages);
+      if (!entries.length && typeof pdfDoc.getPage === 'function') {
+        entries = cache.authoredReferences || await this._readerBibliographyLinks(popup, current);
+        if (!current()) return [];
+      }
+    }
+    popup.referenceHelp = (partial
+      ? (zh ? '结果可能不完整 · ' : 'Results may be incomplete · ')
+      : (zh ? '仅显示已识别引用 · ' : 'Detected citations only · '))
+      + (zh ? 'Ctrl+j/k 选择 · Enter 最近引用 · Esc 返回\n'
+        + 'Ctrl+b 文末条目 · Ctrl+y 复制 · Ctrl+o DOI 或网址 · Ctrl+s Google 学术'
+        : 'Ctrl+j/k select · Enter nearest citation · Esc back\n'
+        + 'Ctrl+b bibliography · Ctrl+y copy · Ctrl+o DOI or URL · Ctrl+s Google Scholar');
+    popup.status.style.whiteSpace = 'pre-line';
+    popup.status.textContent = popup.referenceHelp;
+    return entries.map(({ title, sources, bibliography, dest, url }) => {
+      const positions = [...sources.values()];
+      const source = this._nearestReaderCitation(popup, positions);
+      const pages = [...new Set(positions.map(p => p.pageIndex + 1))];
+      const pageNumbers = pages.join(', ');
+      const number = title.match(/^\[?(\d+)(?:\]|[.)])/u)?.[1];
+      return {
+        entry: { title, source, positions, bibliography, dest, url },
+        breadcrumb: zh ? `识别到 ${positions.length} 处 · 第 ${pageNumbers} 页`
+          : `${positions.length} detected · ${pages.length > 1 ? 'pp.' : 'p.'} ${pageNumbers}`,
+        titleFields: [title, number].filter(Boolean).map(value => this._pickerSearchField(value)),
+        pathFields: [],
+      };
+    });
+  },
+
+  /** Measure in page heights from the reading position captured before the picker took focus. */
+  _nearestReaderCitation(popup, positions) {
+    const reading = popup.readingPosition;
+    const viewer = popup.pdfWin.PDFViewerApplication.pdfViewer;
+    const offset = (viewport, x, y) => {
+      if (viewport?.height > 0 && typeof viewport.convertToViewportPoint === 'function') {
+        return viewport.convertToViewportPoint(x, y)[1] / viewport.height;
+      }
+      return null;
+    };
+    const origin = Number.isFinite(reading.top)
+      ? offset(reading.viewport, reading.left || 0, reading.top) : null;
+    let nearest, best = Infinity;
+    for (const position of positions) {
+      const { pageIndex, rects } = position;
+      const [left, , , top] = rects[0];
+      const delta = pageIndex - reading.pageIndex;
+      const viewport = viewer.getPageView?.(pageIndex)?.viewport || reading.viewport;
+      const y = offset(viewport, left, top);
+      let distance = Math.abs(delta);
+      if (origin !== null && y !== null) distance = Math.abs(delta + y - origin);
+      else if (!delta && Number.isFinite(reading.top)) {
+        const gap = Math.abs(reading.top - top);
+        distance = gap / (1 + gap);
+      }
+      if (distance < best) {
+        best = distance;
+        nearest = position;
+      }
+    }
+    return nearest;
+  },
+
+  _readerBibliographyDestination(dest) {
+    return typeof dest === 'string' && /^(?:cite[.:_-]|bib(?:[.:_-]|\d))/iu.test(dest);
+  },
+
+  /** Older readers and long PDFs can still have explicit cite.* or bib.* destinations.
+   * Scan link annotations on demand and read text only on bibliography pages. */
+  async _readerBibliographyLinks(popup, current) {
+    const { pdfDoc, pdfWin, state, zh } = popup;
+    const cache = this._readerTargetCache(state, pdfWin);
+    // Avoid requesting every page of a book with no named bibliography destinations.
+    if (typeof pdfDoc.getDestinations === 'function') {
+      try {
+        const destinations = await pdfDoc.getDestinations();
+        if (!current()) return [];
+        if (destinations && !Object.keys(destinations)
+          .some(d => this._readerBibliographyDestination(d))) {
+          cache.authoredReferences = [];
+          return [];
+        }
+      } catch (_) {} // A damaged name tree may still have usable link annotations.
+    }
+    const groups = new Map();
+    let failed = false;
+    for (let index = 0; index < pdfDoc.numPages; index++) {
+      if (!current()) return [];
+      if (index % 10 === 0) {
+        popup.status.textContent = (zh ? '扫描文内链接 ' : 'Scanning PDF links ')
+          + (index + 1) + '/' + pdfDoc.numPages + ' · Esc';
+      }
+      try {
+        const links = await this._readerAuthoredLinkTargets(popup, index, true);
+        for (const { dest, source } of links) {
+          if (!groups.has(dest)) groups.set(dest, { title: dest, dest, sources: new Map() });
+          groups.get(dest).sources.set(this._readerLinkPositionKey(source), source);
+        }
+      } catch (e) {
+        failed = true;
+        Zotero.debug('[ZoteroVim] read bibliography links: ' + e);
+      }
+    }
+    const lines = new Map();
+    for (const [dest, entry] of groups) {
+      if (!current()) return [];
+      try {
+        const anchor = await this._readerOutlineHeadingPosition({ dest }, pdfDoc);
+        if (!current()) return [];
+        if (!Number.isInteger(anchor.pageIndex) || !Number.isFinite(anchor.top)) continue;
+        if (!lines.has(anchor.pageIndex)) {
+          const page = await this._readerPdfPage(pdfDoc, anchor.pageIndex);
+          const data = await page.getTextContent();
+          lines.set(anchor.pageIndex, this._readerPdfTextLines(data.items));
+        }
+        entry.title = this._readerCitationText(lines.get(anchor.pageIndex), anchor) || dest;
+        entry.url = this._readerReferenceURL(entry.title);
+      } catch (e) {
+        failed = true;
+        Zotero.debug('[ZoteroVim] read bibliography entry: ' + e);
+      }
+    }
+    const entries = [...groups.values()];
+    if (current() && !failed) cache.authoredReferences = entries;
+    return entries;
+  },
+
+  /** Prefer DOI resolvers over publisher links. Some PDFs only link the printed glyphs. */
+  _readerReferenceURL(text, reference) {
+    const urls = new Set();
+    for (const hit of this._readerTextIdentifiers(text)) urls.add(hit.url);
+    if (reference?.doi) {
+      for (const hit of this._readerTextIdentifiers(String(reference.doi))) urls.add(hit.url);
+    }
+    if (reference?.url) urls.add(reference.url);
+    for (const char of reference?.chars || []) {
+      if (char?.url) urls.add(char.url);
+    }
+    const links = [...urls].filter(url => typeof url === 'string'
+      && /^https?:\/\/[^/?#\s]+[^\s]*$/iu.test(url));
+    return links.find(url => /^https?:\/\/(?:dx\.)?doi\.org\//iu.test(url)) || links[0];
+  },
+
+  /** Only explicit picker shortcuts may copy text or open an external search. */
+  _readerReferenceAction(popup, key) {
+    const { zh, filtered, selected } = popup;
+    const entry = filtered[selected]?.entry;
+    if (!entry || popup.activating || !this._reflowOutlinePickerCurrent(popup)) return;
+    if (key === 'ctrl+b') {
+      this._activateReaderOutlinePicker(popup.state, true);
+      return;
+    }
+    let message;
+    try {
+      if (entry.dest === entry.title && key !== 'ctrl+o') {
+        message = zh ? '此链接没有可用的文献文本' : 'No reference text available for this link';
+      } else if (key === 'ctrl+y') {
+        Components.classes['@mozilla.org/widget/clipboardhelper;1']
+          .getService(Components.interfaces.nsIClipboardHelper).copyString(entry.title);
+        message = zh ? '已复制文献' : 'Reference copied';
+      } else if (key === 'ctrl+s') {
+        const query = entry.title.replace(/^(?:\[\d+\]|\d+[.)])\s*/u, '');
+        Zotero.launchURL('https://scholar.google.com/scholar?q=' + encodeURIComponent(query));
+      } else if (key === 'ctrl+o') {
+        if (entry.url) Zotero.launchURL(entry.url);
+        else message = zh ? '未找到 DOI 或网址' : 'No DOI or URL found';
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] reference action: ' + e);
+      message = zh ? '操作失败' : 'Action failed';
+    }
+    popup.status.textContent = message ? message + '\n' + popup.referenceHelp : popup.referenceHelp;
+  },
+
+  /** Keep one selected work per pane. A bibliography jump starts outside the body cycle. */
+  _rememberReaderCitation(popup, entry, bibliography) {
+    const { state, pdfWin, pdfDoc } = popup;
+    const cycles = state._citationCycles ||= new WeakMap();
+    cycles.set(pdfWin, { pdfDoc, positions: entry.positions,
+      index: bibliography ? -1 : entry.positions.indexOf(entry.source) });
+  },
+
+  async _cycleReaderCitation(state, reader, pdfWin, step) {
+    const cycle = state._citationCycles?.get(pdfWin);
+    const zh = this._isZhLocale();
+    if (!cycle || cycle.pdfDoc !== pdfWin?.PDFViewerApplication?.pdfDocument) {
+      this._showStatus(state, zh ? '请先在引用文献选择器中选择一条文献'
+        : 'Choose a work in the cited references picker first', 1800);
+      return;
+    }
+    const { positions, pdfDoc } = cycle;
+    const count = positions.length;
+    const start = cycle.index < 0 && step < 0 ? 0 : cycle.index;
+    const index = ((start + step) % count + count) % count;
+    const request = state._readerJumpRequest = {};
+    const current = () => state._readerJumpRequest === request && !state._disposed
+      && !pdfWin.closed && pdfWin.PDFViewerApplication?.pdfDocument === pdfDoc
+      && this._readerSplitForWindow(reader, pdfWin)?.view?._iframeWindow === pdfWin;
+    if (!current()) return;
+    this._stopSmoothHoldScroll(state, pdfWin);
+    const ok = await this._goToReaderCitation({ state, reader, pdfWin }, positions[index], current);
+    if (!current()) return;
+    if (!ok) {
+      this._showStatus(state, zh ? '跳转失败' : 'Jump failed', 1500);
+      return;
+    }
+    cycle.index = index;
+    state.lastAnnotationKey = null;
+    this._recordReaderHistoryPoint(reader, state, pdfWin);
+    this._showStatus(state, (zh ? '引用 ' : 'Citation ') + (index + 1) + '/' + count, 1200);
+  },
+
+  /** Navigate to the body marker or bibliography position, then let the caller commit history. */
+  async _goToReaderCitation(popup, position, current) {
+    const { state, reader, pdfWin } = popup;
+    const view = this._readerSplitForWindow(reader, pdfWin)?.view;
+    const viewer = pdfWin.PDFViewerApplication.pdfViewer;
+    const { pageIndex, rects } = position;
+    try {
+      if (typeof view?.navigate === 'function') {
+        const outer = reader._iframeWindow;
+        await view.navigate(Components.utils.cloneInto({ position }, outer),
+          Components.utils.cloneInto({ behavior: 'instant', skipHistory: true }, outer));
+      } else {
+        const [left, , , top] = rects[0];
+        viewer.scrollPageIntoView(Components.utils.cloneInto({
+          pageNumber: pageIndex + 1, destArray: [null, { name: 'XYZ' }, left, top, null],
+        }, pdfWin));
+      }
+      if (!current()) return false;
+      this._showReaderJumpCue(state, pdfWin, viewer.getPageView?.(pageIndex),
+        rects.reduce(this._readerUnionRects));
+      return true;
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] jump to citation: ' + e);
+      return false;
+    }
   },
 
   /** Read Gecko's wrapped character data once per page, then query only nearby rows. */
@@ -248,7 +558,7 @@ Object.assign(ZoteroVim, {
   },
 
   /** Older views or pages whose overlay data is still loading can use authored PDF links. */
-  async _readerAuthoredLinkTargets(ui, index) {
+  async _readerAuthoredLinkTargets(ui, index, bibliographyOnly = false) {
     const page = await this._readerPdfPage(ui.pdfDoc, index);
     if (typeof page?.getAnnotations !== 'function') return [];
     const annotations = await page.getAnnotations(Components.utils.cloneInto({
@@ -262,9 +572,13 @@ Object.assign(ZoteroVim, {
         rects: [annotation.rect] }, ui.pdfDoc.numPages);
       if (!source) continue;
       const dest = annotation.dest;
+      const reference = this._readerBibliographyDestination(dest);
+      if (bibliographyOnly) {
+        if (reference) result.push({ source, dest });
+        continue;
+      }
       if ((typeof dest === 'string' && dest) || (Array.isArray(dest) && dest.length >= 2)) {
         // Explicit bibliography destinations can still be previewed before Zotero parses the page.
-        const reference = typeof dest === 'string' && /^(?:cite[.:_-]|bib(?:[.:_-]|\d))/iu.test(dest);
         rows ||= this._readerCitationRows(ui, index);
         const label = this._readerCitationLabel(source, rows);
         const crossReference = typeof dest === 'string'
@@ -997,31 +1311,36 @@ Object.assign(ZoteroVim, {
       const page = await this._readerPdfPage(ui.pdfDoc, anchor.pageIndex);
       const data = await page.getTextContent();
       if (ui.linkPreview !== preview || !this._readerLinkHintsCurrent(state, ui)) return;
-      const lines = this._readerPdfTextLines(data.items);
-      let first, distance = Infinity;
-      for (const line of lines) {
-        const dx = Number.isFinite(anchor.left) ? Math.abs(line.x - anchor.left) : 0;
-        const dy = Math.abs(line.y + line.height - anchor.top);
-        if (dy > 3 * line.height || dy + dx * 0.2 >= distance) continue;
-        first = line;
-        distance = dy + dx * 0.2;
-      }
-      if (!first) return;
-      const parts = [first.text];
-      let previous = first;
-      for (const line of lines.slice(lines.indexOf(first) + 1)) {
-        if (Math.abs(line.x - first.x) > first.height * 4 || line.y >= previous.y) continue;
-        if (previous.y - line.y > first.height * 1.8 || parts.length >= 8
-            || /^(?:\[\d+\]|\d+[.)]\s)/u.test(line.text)) break;
-        parts.push(line.text);
-        previous = line;
-      }
+      const text = this._readerCitationText(this._readerPdfTextLines(data.items), anchor);
+      if (!text) return;
       const choice = preview.choices[0];
-      choice.text = parts.join(' ');
+      choice.text = text;
       choice.textEl.textContent = choice.text;
     } catch (e) {
       Zotero.debug('[ZoteroVim] citation preview: ' + e);
     }
+  },
+
+  _readerCitationText(lines, anchor) {
+    let first, distance = Infinity;
+    for (const line of lines) {
+      const dx = Number.isFinite(anchor.left) ? Math.abs(line.x - anchor.left) : 0;
+      const dy = Math.abs(line.y + line.height - anchor.top);
+      if (dy > 3 * line.height || dy + dx * 0.2 >= distance) continue;
+      first = line;
+      distance = dy + dx * 0.2;
+    }
+    if (!first) return;
+    const parts = [first.text];
+    let previous = first;
+    for (const line of lines.slice(lines.indexOf(first) + 1)) {
+      if (Math.abs(line.x - first.x) > first.height * 4 || line.y >= previous.y) continue;
+      if (previous.y - line.y > first.height * 1.8 || parts.length >= 8
+          || /^(?:\[\d+\]|\d+[.)]\s)/u.test(line.text)) break;
+      parts.push(line.text);
+      previous = line;
+    }
+    return parts.join(' ');
   },
 
   _updateReaderLinkPreviewFooter(ui) {

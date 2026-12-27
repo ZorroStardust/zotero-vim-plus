@@ -25,7 +25,7 @@ const context = vm.createContext({
   setTimeout: () => 1, clearTimeout() {},
 });
 for (const file of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimMain.js',
-  'zoteroVimFlash.js', 'zoteroVimLinks.js']) {
+  'zoteroVimFlash.js', 'zoteroVimLinks.js', 'zoteroVimPageGrid.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../content', file), 'utf8'), context);
 }
 const z = context.ZoteroVim;
@@ -329,6 +329,41 @@ async function main() {
     assert.equal(secondaryStyle.getPropertyPriority('left'), 'important');
     assert.deepEqual(resizeInsets, [{ pane: f.secondary, left: inset },
       { pane: f.secondary, left: '2px' }]);
+  });
+
+  await check('PDF zoom bindings target the event pane and leave native modifiers alone', () => {
+    const f = fixture();
+    const pane = f.secondary;
+    const calls = [];
+    for (const method of ['zoomIn', 'zoomOut', 'zoomPageHeight', 'zoomPageWidth', 'zoomReset']) {
+      pane.view[method] = () => calls.push(method);
+    }
+    z._patchReaderKeyForwarding(f.reader, f.state);
+    for (const sequence of ['+', '=', '-', ' zp', ' zw', ' z0']) {
+      for (const value of sequence) {
+        pane.view._onKeyDown({ key: value });
+        assert.equal(key(f, value, {}, pane).prevented, true);
+      }
+    }
+    assert.deepEqual(calls, ['zoomIn', 'zoomIn', 'zoomOut', 'zoomPageHeight', 'zoomPageWidth',
+      'zoomReset']);
+    assert.deepEqual(pane.forwarded, []);
+    assert.equal(key(f, '-', { ctrlKey: true }, pane).prevented, undefined);
+    for (const value of ' zp') key(f, value);
+    assert.equal(f.primary.app.pdfViewer.currentScaleValue, 'page-fit');
+    for (const value of ' z0') key(f, value);
+    assert.equal(f.primary.app.pdfViewer.currentScaleValue, 'page-width');
+    const original = z.getPref;
+    try {
+      z.getPref = (name, fallback) => name === 'bindings'
+        ? JSON.stringify({ 'normal:+': null, 'normal: zt': 'zoomIn' }) : fallback;
+      assert.equal(key(f, '+', {}, pane).prevented, undefined);
+      for (const value of ' zt') key(f, value, {}, pane);
+      assert.equal(calls.length, 7);
+      assert.equal(calls.at(-1), 'zoomIn');
+    } finally {
+      z.getPref = original;
+    }
   });
 
   await check('native zoom keys work once in the outline pane with tree or PDF focus', async () => {
@@ -1030,7 +1065,7 @@ async function main() {
     const f = fixture();
     assert.equal(key(f, ']').prevented, true);
     assert.equal(f.state.keyBuffer, ']');
-    assert.deepEqual(Array.from(f.state._spacekeys.rows, row => row.key), ['a', 'f', 'm', 's', 't']);
+    assert.deepEqual(Array.from(f.state._spacekeys.rows, row => row.key), ['a', 'f', 'm', 'r', 's', 't']);
     assert.equal(z._readerConsumesKey(f.state, 's', f.primary.win), true);
     assert.equal(key(f, 'Escape').prevented, true);
     assert.equal(f.state.keyBuffer, '');
@@ -1040,6 +1075,359 @@ async function main() {
 
   const run = (str, x, y, width = 42) =>
     ({ str, width, height: 10, transform: [10, 0, 0, 10, x, y] });
+
+  const pos = (pageIndex, top) => ({ pageIndex, rects: [[25, top - 10, 36, top]] });
+  const smith = { position: pos(15, 640), index: 15, text: 'Smith J. River flows. 2020.' };
+  const wang = { position: pos(15, 500), index: 2, text: 'Wang W. Numerical analysis. 2015.' };
+  const cite = (page, top, ...references) => ({
+    type: 'citation', position: pos(page, top), references,
+  });
+
+  await check('Space fr searches a sparse shared scan and jumps to the closest body citation', async () => {
+    const f = fixture();
+    const pane = prepareLinkPane(f.secondary);
+    const scan = deferred();
+    f.reader._internalReader._pdfLinkScan = scan;
+    const viewer = pane.app.pdfViewer;
+    viewer.currentPageNumber = 6;
+    viewer._location = { pageNumber: 6, top: 420, left: 0 };
+    pane.view.navigate = (location, options) => pane.calls.push({ location, options });
+    pane.view._pdfPages = {};
+    for (const value of ' fr') assert.equal(key(f, value, {}, pane).prevented, true);
+    const popup = f.state._outlinePicker;
+    assert.equal(popup.loading, true);
+    input(popup, 'smith 2020');
+    let scans = 0;
+    scan.resolve({
+      1: { get overlays() { scans++; return [cite(1, 560, smith)]; } },
+      5: { overlays: [cite(5, 700, smith), cite(5, 400, smith, wang, smith),
+        cite(5, 400, smith), cite(35, 610, wang)] },
+      15: { overlays: [{ type: 'reference', position: smith.position, references: [smith] }] },
+    });
+    await settle();
+    assert.equal(popup.items.length, 2);
+    assert.equal(popup.filtered.length, 1);
+    assert.match(popup.filtered[0].breadcrumb, /3 detected.*2, 6/);
+    input(popup, 'numerical');
+    assert.match(popup.filtered[0].entry.title, /Wang/);
+    input(popup, '15');
+    assert.match(popup.filtered[0].entry.title, /Smith/);
+    key(f, 'Enter', {}, pane);
+    await settle();
+    assert.deepEqual(pane.calls[0].location.position, pos(5, 400));
+    assert.equal(clones.at(-1).target, f.reader._iframeWindow);
+    assert.equal(pane.history, 1);
+    assert.equal(f.primary.history, 0);
+    assert.equal(f.state._outlinePicker, null);
+    viewer.currentPageNumber = 1;
+    for (const value of ' fr') key(f, value, {}, pane);
+    await settle();
+    assert.equal(scans, 1);
+    assert.equal(f.state._outlinePicker.items[0].entry.source.pageIndex, 1);
+    key(f, 'Escape', {}, pane);
+  });
+
+  await check('reference actions copy, search, prefer DOI, and jump to bibliography in the split', async () => {
+    const f = fixture();
+    const pane = f.secondary;
+    const reference = { ...smith, text: 'Smith & Jones. River flows. 2020. doi:10.1234/AbC.',
+      url: 'https://example.org/article' };
+    pane.view._documentData = { _links: {
+      1: { overlays: [cite(1, 600, reference, wang)] },
+      8: { overlays: [cite(8, 100, reference)] },
+    } };
+    pane.view.navigate = location => pane.calls.push(location.position);
+    const urls = [];
+    const original = context.Zotero.launchURL;
+    context.Zotero.launchURL = url => urls.push(url);
+    try {
+      for (const value of ' fr') key(f, value, {}, pane);
+      await settle();
+      const popup = f.state._outlinePicker;
+      assert.deepEqual(urls, []);
+      const ctrl = value => key(f, value, { ctrlKey: true }, pane);
+      assert.equal(ctrl('y').prevented, true);
+      assert.equal(clipboard.at(-1), '[15] ' + reference.text);
+      ctrl('o');
+      ctrl('s');
+      key(f, 's', { ctrlKey: true, repeat: true }, pane);
+      assert.deepEqual(urls, ['https://doi.org/10.1234/AbC',
+        'https://scholar.google.com/scholar?q=' + encodeURIComponent(reference.text)]);
+      ctrl('j');
+      ctrl('o');
+      assert.match(popup.status.textContent, /No DOI/);
+      assert.equal(urls.length, 2);
+      ctrl('k');
+      ctrl('b');
+      await settle();
+      assert.deepEqual(pane.calls, [smith.position]);
+      assert.equal(f.state._outlinePicker, null);
+      assert.equal(pane.history, 1);
+      for (const value of '[r') key(f, value, {}, pane);
+      await settle();
+      assert.deepEqual(pane.calls.at(-1), pos(8, 100));
+      assert.equal(f.primary.history, 0);
+      assert.equal(z._readerReferenceURL('No identifier', {
+        chars: [{ url: 'javascript:alert(1)' }, { url: 'https://example.org/linked' }],
+      }), 'https://example.org/linked');
+      assert.equal(z._readerReferenceURL('None', { url: 'file:///tmp/a' }), undefined);
+    } finally {
+      context.Zotero.launchURL = original;
+      clipboard.length = 0;
+    }
+  });
+
+  await check('citation cycles wrap from the chosen occurrence, respect counts and stay pane-local', async () => {
+    const f = fixture();
+    const pane = f.secondary;
+    pane.app.pdfViewer.currentPageNumber = 3;
+    pane.view._pdfPages = {
+      1: { overlays: [cite(1, 600, smith)] },
+      2: { overlays: [cite(2, 200, smith)] },
+      5: { overlays: [cite(5, 100, smith)] },
+    };
+    pane.view.navigate = location => pane.calls.push(location.position.pageIndex);
+    const type = async (sequence, target = pane) => {
+      for (const value of sequence) key(f, value, {}, target);
+      await settle();
+    };
+    await type(' fr');
+    key(f, 'Enter', {}, pane);
+    await settle();
+    await type(']r');
+    await type(']r');
+    await type('[r');
+    await type('2[r');
+    assert.deepEqual(pane.calls, [2, 5, 1, 5, 1]);
+    assert.equal(pane.history, 5);
+    await type(']r', f.primary);
+    assert.match(notices.at(-1), /Choose a work/);
+    pane.app.pdfDocument = { numPages: 7 };
+    await type(']r');
+    assert.equal(pane.calls.length, 5);
+    assert.equal(f.primary.history, 0);
+  });
+
+  function gridPane(pane, count, render) {
+    const { pdfDocument, pdfViewer } = pane.app;
+    pdfDocument.numPages = count;
+    pdfViewer.pagesCount = count;
+    pdfViewer.currentScaleValue = '1.5';
+    pdfViewer.scrollPageIntoView = options => pane.calls.push(options.pageNumber);
+    const create = pane.doc.createElementNS;
+    pane.doc.createElementNS = (ns, tag) => {
+      const node = create(ns, tag);
+      if (tag === 'canvas') node.getContext = () => ({ canvas: node });
+      return node;
+    };
+    pdfDocument.getPage = async page => ({
+      getTextContent() {}, rotate: 0,
+      getViewport: ({ scale }) => ({ width: 600 * scale, height: 800 * scale }),
+      render: options => render(page, options),
+    });
+  }
+
+  await check('page grid previews nine pages, caches, preserves zoom and records only the final jump', async () => {
+    const f = fixture();
+    const pane = f.secondary;
+    const renders = [];
+    gridPane(pane, 40, (page, options) => {
+      renders.push([page, options.canvasContext.canvas.height]);
+      return { promise: Promise.resolve() };
+    });
+    pane.app.pdfViewer.currentPageNumber = 8;
+    const type = async sequence => {
+      for (const value of sequence) key(f, value, {}, pane);
+      await settle();
+    };
+    await type(' zg');
+    const popup = f.state._outlinePicker;
+    assert.equal(popup.cells.size, 9);
+    assert.equal(popup.selected, 7);
+    assert.equal(popup.start, 3);
+    assert.deepEqual(renders[0], [8, 420]);
+    assert.equal(renders.length, 9);
+    assert.equal(z._readerConsumesKey(f.state, 'l', pane.win), true);
+    assert.equal(pane.doc.activeElement, popup.input);
+    await type('jl');
+    assert.equal(popup.selected, 11);
+    await type('hk');
+    assert.equal(popup.selected, 7);
+    key(f, 'd', { ctrlKey: true }, pane);
+    await settle();
+    assert.equal(popup.selected, 16);
+    assert.equal(renders.length, 18);
+    key(f, 'u', { ctrlKey: true }, pane);
+    await settle();
+    assert.equal(renders.length, 18);
+    await type('G');
+    assert.equal(popup.selected, 39);
+    assert.equal(popup.cache.size, 18);
+    await type('gg');
+    assert.equal(popup.selected, 0);
+    await type('j');
+    assert.deepEqual(pane.calls, []);
+    assert.equal(pane.app.pdfViewer.currentPageNumber, 8);
+    const canvases = [...popup.cache.values()];
+    key(f, 'Enter', {}, pane);
+    await settle();
+    assert.equal(f.state._outlinePicker, null);
+    assert.deepEqual(pane.calls, [4]);
+    assert.equal(pane.history, 1);
+    assert.equal(f.primary.history, 0);
+    assert.equal(pane.app.pdfViewer.currentScaleValue, '1.5');
+    assert.ok(canvases.length && canvases.every(canvas => canvas.width === 0));
+  });
+
+  await check('grid cancels superseded renders and ignores late results after Escape', async () => {
+    const f = fixture();
+    const jobs = [];
+    gridPane(f.primary, 30, page => {
+      const job = { ...deferred(), page, cancel() { this.cancelled = true; } };
+      jobs.push(job);
+      return job;
+    });
+    for (const value of ' zg') key(f, value);
+    await settle();
+    const popup = f.state._outlinePicker;
+    key(f, 'G');
+    await settle();
+    assert.equal(jobs[0].cancelled, true);
+    assert.equal(jobs[1].page, 30);
+    jobs[0].resolve();
+    await settle();
+    assert.equal(popup.cache.size, 0);
+    key(f, 'Escape');
+    assert.equal(jobs[1].cancelled, true);
+    jobs[1].reject(new Error('cancelled'));
+    await settle();
+    assert.equal(jobs.length, 2);
+    assert.equal(popup.overlay.isConnected, false);
+    assert.equal(f.primary.history, 0);
+    assert.deepEqual(f.primary.calls, []);
+  });
+
+  await check('short PDF and failed previews still allow a click, stale tabs cannot navigate', async () => {
+    const f = fixture();
+    f.reader._window = { Zotero_Tabs: { selectedID: 'A' } };
+    gridPane(f.primary, 2, () => { throw new Error('no canvas'); });
+    for (const value of ' zg') key(f, value);
+    await settle();
+    const popup = f.state._outlinePicker;
+    assert.equal(popup.cells.size, 2);
+    assert.equal(popup.cells.get(0).failed, true);
+    key(f, 'j');
+    assert.equal(popup.selected, 1);
+    popup.cells.get(1).cell.emit('click');
+    await settle();
+    assert.deepEqual(f.primary.calls, [2]);
+    for (const value of ' zg') key(f, value);
+    await settle();
+    f.reader._window.Zotero_Tabs.selectedID = 'B';
+    key(f, 'Enter');
+    assert.equal(f.state._outlinePicker, null);
+    assert.deepEqual(f.primary.calls, [2]);
+  });
+
+  await check('cancelled citation scan cannot replace a new picker or move its focus', async () => {
+    const f = fixture();
+    const scan = deferred();
+    f.reader._internalReader._pdfLinkScan = scan;
+    for (const value of ' fr') key(f, value);
+    key(f, 'Escape');
+    for (const value of ' fh') key(f, value, {}, f.secondary);
+    const next = f.state._outlinePicker;
+    scan.resolve({ 1: { overlays: [cite(1, 520, smith)] } });
+    await settle();
+    assert.equal(f.state._outlinePicker, next);
+    assert.equal(f.secondary.doc.activeElement, next.input);
+    assert.equal(next.items[0].entry.title, 'Chapter One');
+    assert.deepEqual(f.primary.calls, []);
+  });
+
+  await check('partial citation overlays refresh after more pages become available', async () => {
+    const f = fixture();
+    const pages = f.primary.view._pdfPages = { 0: { overlays: [cite(0, 300, smith)] } };
+    for (const value of ' fr') key(f, value);
+    await settle();
+    assert.match(f.state._outlinePicker.status.textContent, /incomplete/);
+    assert.equal(f.state._outlinePicker.items.length, 1);
+    key(f, 'Escape');
+    pages[1] = { overlays: [cite(1, 440, wang)] };
+    for (const value of ' fr') key(f, value);
+    await settle();
+    assert.equal(f.state._outlinePicker.items.length, 2);
+  });
+
+  await check('a long PDF without named citations skips page loads and reports no results', async () => {
+    const f = fixture();
+    const doc = f.primary.app.pdfDocument;
+    doc.numPages = 350;
+    doc.getLegacyLinks = async () => ({});
+    doc.getDestinations = async () => ({ 'section.intro': [0, { name: 'Fit' }] });
+    let reads = 0;
+    doc.getPage = () => { reads++; };
+    for (const value of ' fr') key(f, value);
+    await settle();
+    const popup = f.state._outlinePicker;
+    assert.equal(reads, 0);
+    assert.equal(popup.loading, false);
+    assert.match(popup.list.firstChild.textContent, /No citations detected/);
+    assert.match(popup.status.textContent, /incomplete/);
+    key(f, 'Escape');
+    assert.equal(f.state._outlinePicker, null);
+  });
+
+  await check('closing the picker stops page reads and never caches a partial link scan', async () => {
+    const f = fixture();
+    const doc = f.primary.app.pdfDocument;
+    const pending = deferred();
+    let reads = 0;
+    doc.numPages = 3;
+    doc.getPage = async () => {
+      reads++;
+      return { getTextContent() {}, getAnnotations: () => pending.promise };
+    };
+    for (const value of ' fr') key(f, value);
+    await settle();
+    key(f, 'Escape');
+    pending.resolve([]);
+    await settle();
+    assert.equal(reads, 1);
+    for (const value of ' fr') key(f, value);
+    await settle();
+    assert.equal(reads, 4);
+  });
+
+  await check('named PDF citation links index once without treating figures as references', async () => {
+    const f = fixture();
+    const { pdfDocument, pdfViewer } = f.primary.app;
+    pdfDocument.numPages = 4;
+    pdfDocument.getDestination = async () => [3, { name: 'XYZ' }, 32, 710, null];
+    let reads = 0;
+    pdfDocument.getPage = async page => ({
+      getAnnotations() {
+        reads++;
+        return page === 4 ? [] : ['cite.river', 'fig.setup'].map(dest =>
+          ({ subtype: 'Link', dest, rect: [31, 600, 70, 610] }));
+      },
+      getTextContent: () => ({ items: [run('[15] Smith J. River flows. 2020.', 32, 700)] }),
+    });
+    pdfViewer.scrollPageIntoView = dest => f.primary.calls.push(dest);
+    for (let i = 0; i < 2; i++) {
+      for (const value of ' fr') key(f, value);
+      await settle();
+      const popup = f.state._outlinePicker;
+      assert.equal(popup.items.length, 1);
+      assert.match(popup.items[0].entry.title, /River flows/);
+      assert.match(popup.items[0].breadcrumb, /3 detected/);
+      key(f, i ? 'Enter' : 'Escape');
+      await settle();
+    }
+    assert.equal(f.primary.calls[0].pageNumber, 1);
+    assert.equal(reads, 4);
+    assert.equal(f.primary.history, 1);
+  });
 
   await check('caption picker searches label aliases and jumps to unrendered pages in its split', async () => {
     const f = fixture();

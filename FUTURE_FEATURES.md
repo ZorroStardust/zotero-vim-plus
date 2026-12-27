@@ -9,7 +9,7 @@ the README / CHANGELOG once implemented, and mark them done below.
 |---|---------|-------|
 | 1 | ~~`n` / `N` next / previous search match~~ | **Done in v1.5-dev (commit 66c9c44)** — `findNext` / `findPrevious` actions plus the `findBarReturnBridge` that returns focus to the PDF after Enter in the find popup |
 | 2 | ~~`Ctrl+o` / `Ctrl+i` reading history~~ | **Done (unreleased)** — uses the focused native reader view's back/forward stack for major jumps (`gg`/`G`, outline, marks, links and annotations), including split panes and count prefixes; independent of marks |
-| 3 | `+` / `-` (and `=`) zoom | Call `reader._internalReader.zoomIn() / zoomOut()` — zoom currently needs `Ctrl+=` / `Ctrl+-` |
+| 3 | ~~`+` / `-` (and `=`) zoom~~ | **Done (unreleased)** — focused PDF pane zoom and `Space z p` / `Space z w` / `Space z 0` for fit page, fit width and reset |
 | 4 | `V` toggle reader sidebar | `_readerSetSidebarOpen` / `_readerIsSidebarOpen` already exist (used by the outline explorer) |
 | 5 | ~~Page number / progress in the mode indicator~~ | **Done (unreleased)** — compact `12/34 · 35%` display with Off / transient / always-visible settings; transient is the unobtrusive default |
 | 6 | ~~Fuzzy picker: open the selected item's PDF~~ | **Done (commit e5ffea4+)** — `Ctrl+o` in the items picker selects the item and opens its PDF (`_pickerSelectItem` + `_mainOpenPDF`); bare `o` always types into the search box, and `Ctrl+o` in the tab picker does nothing ('o' stays a hint letter) |

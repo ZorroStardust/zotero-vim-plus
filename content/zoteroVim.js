@@ -57,6 +57,13 @@ var ZoteroVim = {
     'normal:ctrl+u':  'halfPageUp',
     'normal:ctrl+f':  'fullPageDown',
     'normal:ctrl+b':  'fullPageUp',
+    'normal:+':       'zoomIn',
+    'normal:=':       'zoomIn',
+    'normal:-':       'zoomOut',
+    'normal: zp':     'zoomFitPage',
+    'normal: zw':     'zoomFitWidth',
+    'normal: z0':     'zoomReset',
+    'normal: zg':     'readerPageGrid',
     'normal:ctrl+o':  'navigateBack',
     'normal:ctrl+i':  'navigateForward',
     'normal:/':       'openSearch',
@@ -71,6 +78,8 @@ var ZoteroVim = {
     'normal:]a':      'nextAnnotation',
     'normal:[f':      'prevFigure',
     'normal:]f':      'nextFigure',
+    'normal:[r':      'prevCitation',
+    'normal:]r':      'nextCitation',
     'normal:[m':      'prevBookmark',
     'normal:]m':      'nextBookmark',
     'normal:[s':      'prevHeading',
@@ -140,6 +149,7 @@ var ZoteroVim = {
     'normal: fb':  'mainFuzzyCollection',
     'normal: fh':  'readerOutlinePick',
     'normal: fg':  'readerCaptionPick',
+    'normal: fr':  'readerReferencePick',
     'normal: bj':  'mainTabPick',
     'normal: n':   'mainNotesLayout',
     'normal: yy':  'mainYankCitekey',
@@ -1168,6 +1178,10 @@ var ZoteroVim = {
     this._syncShortcutHelp?.(state);
     this._syncReaderThemePicker(state);
     this._syncSpacekeysContext(state);
+    const picker = state._outlinePicker;
+    if (picker?.grid && !this._readerPageGridCurrent(picker)) {
+      this._closeReaderOutlinePicker(state, false);
+    }
     if (state.annotationRangeEdit && !this._annotationRangeCurrent(state, state.annotationRangeEdit)) {
       this._setMode(state, 'normal');
     }
@@ -1563,6 +1577,8 @@ var ZoteroVim = {
     mainFuzzyCollection: ['Current collection', '当前分类'],
     readerOutlinePick: ['PDF headings', 'PDF 目录标题'],
     readerCaptionPick: ['PDF captions', 'PDF 图表题注'],
+    readerReferencePick: ['Cited references', '引用文献'],
+    readerPageGrid: ['Page thumbnails', '页面缩略图'],
     mainTabPick: ['Choose a tab', '选择标签页'],
     mainNotesLayout: ['Notes layout', '笔记布局'],
     toggleReaderNotesSidebar: ['Toggle notes sidebar', '开关笔记侧栏'],
@@ -1630,9 +1646,9 @@ var ZoteroVim = {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push({ action, rest, style });
     }
-    const names = zh ? { f: '搜索', b: '标签页和阅读分组', w: '窗口', y: '复制',
+    const names = zh ? { f: '搜索', z: '缩放', b: '标签页和阅读分组', w: '窗口', y: '复制',
       s: '选择集', t: '标签', c: '分类', r: '阅读器' }
-      : { f: 'Search', b: 'Tabs and reading groups', w: 'Windows', y: 'Copy',
+      : { f: 'Search', z: 'Zoom', b: 'Tabs and reading groups', w: 'Windows', y: 'Copy',
         s: 'Selection set', t: 'Tags', c: 'Collections', r: 'Reader' };
     const rows = Array.from(groups, ([key, entries]) => {
       const exact = entries.find(entry => entry.rest === key);
@@ -2680,10 +2696,8 @@ var ZoteroVim = {
         if (outlineZoomKey) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          const app = pdfWin.PDFViewerApplication;
-          if (outlineZoomKey === 'ctrl+0') app.pdfViewer.currentScaleValue = 'page-width';
-          else if (outlineZoomKey === 'ctrl+-') app.zoomOut();
-          else app.zoomIn();
+          this._zoomReaderPdf(state, reader, pdfWin, outlineZoomKey === 'ctrl+0'
+            ? 'zoomFitWidth' : outlineZoomKey === 'ctrl+-' ? 'zoomOut' : 'zoomIn');
         }
         this._hideSpacekeys(state);
         return;
@@ -3040,6 +3054,14 @@ var ZoteroVim = {
       }
 
       switch (action) {
+        case 'zoomIn':
+        case 'zoomOut':
+        case 'zoomFitPage':
+        case 'zoomFitWidth':
+        case 'zoomReset':
+          this._zoomReaderPdf(state, reader, pdfWin, action);
+          break;
+
         case 'scrollDown':    clearAnnotation(); scrollBy(step * n);                      break;
         case 'scrollUp':      clearAnnotation(); scrollBy(-step * n);                     break;
         case 'scrollLeft':    clearAnnotation(); scrollXBy(-step * n);                    break;
@@ -3133,6 +3155,10 @@ var ZoteroVim = {
           break;
         case 'prevAnnotation':  this._navigateAnnotation(state, reader, -1, pdfWin); break;
         case 'nextAnnotation':  this._navigateAnnotation(state, reader, +1, pdfWin); break;
+        case 'prevCitation':
+        case 'nextCitation':
+          this._cycleReaderCitation(state, reader, pdfWin, action === 'nextCitation' ? n : -n);
+          break;
         case 'prevBookmark':
         case 'nextBookmark':
           this._traverseReaderTargets(state, reader, pdfWin, 'bookmark',
@@ -3362,8 +3388,14 @@ var ZoteroVim = {
       return true;
     }
 
-    if (action === 'readerCaptionPick') {
-      this._openReaderOutlinePicker(state, reader, pdfWin, false, true);
+    if (action === 'readerPageGrid') {
+      this._openReaderPageGrid(state, reader, pdfWin);
+      return true;
+    }
+
+    if (action === 'readerCaptionPick' || action === 'readerReferencePick') {
+      this._openReaderOutlinePicker(state, reader, pdfWin, false,
+        action === 'readerCaptionPick' ? 'captions' : 'references');
       return true;
     }
 

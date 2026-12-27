@@ -135,7 +135,7 @@ var ZV_THEME = {
         '#zv-notes-layout-overlay', '#zv-spacekeys', '#zv-main-status',
         '#zotero-vim-mode-indicator', '#zv-outline-picker', '#zv-outline-explorer',
         '#zv-marks-explorer', '#zv-translation-popup', '#zv-annotation-comment',
-        '#zv-flash-panel', '[data-zv-link-preview]',
+        '#zv-flash-panel', '#zv-page-grid', '[data-zv-link-preview]',
       ];
       return this.rules(this.palettes.classic, surfaces.join(','));
     }

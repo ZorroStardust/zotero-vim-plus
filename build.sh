@@ -22,6 +22,7 @@ if command -v node >/dev/null 2>&1; then
   node --check content/zoteroVimReflow.js
   node --check content/zoteroVimFlash.js
   node --check content/zoteroVimLinks.js
+  node --check content/zoteroVimPageGrid.js
   node --check content/zoteroVimPlacement.js
   node --check content/zoteroVimMain.js
   node --check content/zoteroVimSearch.js

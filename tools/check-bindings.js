@@ -49,6 +49,7 @@ function element(tag) {
 const ids = Object.fromEntries([
   ['zv-bindings-body', 'tbody'], ['zv-bindings-status', 'div'], ['zv-cursor-enabled', 'checkbox'],
   ['zv-scroll-step', 'input'], ['zv-language', 'select'], ['zv-save', 'button'],
+  ['zv-nav-hints', 'input'], ['zv-nav-flash', 'input'], ['zv-slash-flash', 'checkbox'],
   ['zv-save-status', 'span'], ['zv-reset-bindings', 'button'],
 ].map(([id, tag]) => [id, element(tag)]));
 const doc = {
@@ -62,7 +63,7 @@ const context = vm.createContext({
   Components: { classes: { '@mozilla.org/preferences-service;1': { getService: () => prefs } },
     interfaces: { nsIPrefBranch: {} } },
 });
-for (const name of ['keymapLabels.js', 'zoteroVim.js', 'zoteroVimReader.js',
+for (const name of ['keymapLabels.js', 'zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimSettings.js',
   'i18n.js', 'prefs.js']) {
   const source = fs.readFileSync(path.join(root, 'content', name), 'utf8');
   vm.runInContext(name === 'prefs.js' ? source.replace(/\n\/\/ Boot[\s\S]*$/, '') : source, context);
@@ -82,6 +83,97 @@ check('default table validates; resetting saves no redundant overrides', () => {
   assert.deepEqual(plain(context._zvReadTable()), plain(z.DEFAULT_BINDINGS));
   assert.equal(context._zvSaveBindings(), true);
   assert.equal(saved(), '');
+});
+
+function navigation(method, slash) {
+  for (const name of ['hints', 'flash']) ids['zv-nav-' + name].checked = name === method;
+  ids['zv-nav-' + method].listeners.change();
+  const checkbox = ids['zv-slash-flash'];
+  checkbox.checked = slash;
+  checkbox.listeners.click();
+}
+
+check('navigation presets affect Normal only and slash is an independent alias', () => {
+  assert(ids['zv-nav-hints'].checked && ids['zv-slash-flash'].checked);
+  for (const method of ['flash', 'hints']) {
+    for (const slash of [false, true]) {
+      navigation(method, slash);
+      const b = z.getBindings();
+      assert.deepEqual(plain(context._zvReadTable()), plain(b));
+      const flip = method === 'flash';
+      assert.equal(b['normal:v'], flip ? 'flashVisual' : 'enterVisual');
+      assert.equal(b['normal:V'], flip ? 'enterVisual' : 'flashVisual');
+      assert.equal(b['normal:c'], flip ? 'flashCursor' : 'enterCursor');
+      assert.equal(b['normal:C'], flip ? 'enterCursor' : 'flashCursor');
+      assert.equal(b['visual:v'], 'exitMode');
+      assert.equal(b['cursor:v'], 'cursorToVisual');
+      assert.equal(b['normal:/'], 'openSearch');
+      assert.equal(b['main:/'], 'mainSearch');
+      for (const mode of ['visual', 'cursor']) {
+        assert.equal(b[mode + ':/'], slash ? b[mode + (mode === 'visual' ? ':V' : ':C')] : undefined);
+        assert.equal(z._readerConsumesKey({ mode, keyBuffer: '' }, '/'), slash);
+      }
+      assert(!context._zvHasBindingDraft());
+      assert(context._zvSaveBindings());
+      assert.equal(saved(), '');
+    }
+  }
+});
+
+check('changing navigation preserves overrides, tombstones and uncommitted edits', () => {
+  const custom = { 'normal:v': 'flashVisual', 'normal:C': null,
+    'cursor:/': 'cursorDown', 'visual:/': null };
+  values.set(prefix + 'bindings', JSON.stringify(custom));
+  navigation('flash', false);
+  assert.deepEqual(plain(context._zvReadTable()), plain(z.getBindings()));
+  assert(context._zvSaveBindings());
+  assert.deepEqual(JSON.parse(saved()), custom);
+  find('normal', 'j').querySelector('input').value = 'x';
+  navigation('hints', true);
+  assert(context._zvHasBindingDraft());
+  assert(find('normal', 'x'));
+  assert.equal(z.getBindings()['normal:j'], 'scrollDown');
+  assert.equal(z.getBindings()['normal:v'], 'flashVisual');
+  assert.equal(z.getBindings()['visual:/'], undefined);
+  assert.equal(z.getBindings()['cursor:/'], 'cursorDown');
+  assert(context._zvSaveBindings());
+  assert.deepEqual(plain(context._zvReadTable()), plain(z.getBindings()));
+  navigation('flash', false);
+  ids['zv-reset-bindings'].listeners.click();
+  assert.equal(saved(), '');
+  assert.equal(z.getBindings()['normal:v'], 'flashVisual');
+  assert(!find('cursor', '/'));
+  navigation('hints', true);
+});
+
+check('incomplete binding drafts survive navigation changes and apply against their original preset', () => {
+  const key = find('normal', 'j').querySelector('input');
+  key.value = '';
+  navigation('flash', false);
+  assert.equal(key.attributes['aria-invalid'], 'true');
+  assert(!context._zvSaveBindings());
+  key.value = 'x';
+  assert(context._zvSaveBindings());
+  assert.deepEqual(JSON.parse(saved()), { 'normal:j': null, 'normal:x': 'scrollDown' });
+  assert.deepEqual(plain(context._zvReadTable()), plain(z.getBindings()));
+  ids['zv-reset-bindings'].listeners.click();
+  navigation('hints', true);
+});
+
+check('floating settings hints and Enter activate the navigation radios', () => {
+  const radio = ids['zv-nav-flash'];
+  const ui = { doc: { activeElement: radio }, overlay: { contains: () => true },
+    hints: [], confirm: { hidden: true } };
+  Object.assign(radio, { type: 'radio', focus() {}, classList: { contains: () => false },
+    matches: selector => selector === 'input' || selector.includes('input[type=radio]'),
+    click() { this.checked = true; this.listeners.change(); } });
+  z._activateSettingsControl(radio);
+  assert.equal(z.getBindings()['normal:v'], 'flashVisual');
+  navigation('hints', false);
+  z._onSettingsKeyDown({ key: 'Enter', preventDefault() {} }, ui);
+  assert.equal(z.getBindings()['normal:c'], 'flashCursor');
+  assert.equal(z.getBindings()['cursor:/'], undefined);
+  navigation('hints', true);
 });
 
 check('remapping a default tombstones its old key, surviving table/runtime reload', () => {

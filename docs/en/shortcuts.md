@@ -26,6 +26,7 @@ guide_key: shortcuts
 | PDF in Normal mode | `Space r t`, then `f` | Open [PDF themes](read-pdfs.md#change-the-pdf-reading-theme) and type a hint to apply a theme |
 | PDF or sidebar Note Normal | `Space r n` | Toggle the reader’s notes sidebar |
 | PDF in Normal mode | `v`, `c` | Enter Visual mode for a selection, or Cursor mode to move a text caret |
+| PDF in Visual or Cursor mode | `/` | Search visible text with Flash |
 | PDF in Visual mode | `y`, `zy` | Copy the selection, or highlight it in yellow |
 | Library item list | `j` / `k`, `Enter` | Move the selection, or open the selected item |
 | Library item list | `/`, `Space f f` | Open Zotero's quick search, or the plugin's library item picker |

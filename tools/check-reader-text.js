@@ -174,6 +174,9 @@ check('Cursor find consumes one literal argument and carries the count', () => {
   assert.equal(state.cursorFindPending.motion, 'f');
   assert.equal(key('x').prevented, true);
   assert.deepEqual(found, { motion: 'f', char: 'x', count: 2 });
+  key('f'); key('/');
+  assert.equal(found.char, '/');
+  assert(!state._readerFlash);
   key('F');
   assert.equal(z._readerConsumesKey(state, 'r'), true);
   key('Escape');
@@ -983,7 +986,7 @@ async function checkAnnotationRangeEdit() {
         setAttribute() {}, addEventListener() {}, appendChild() {}, focus() {}, remove() {} }),
     });
     const edit = state.annotationRangeEdit;
-    key('V');
+    key('/');
     const ui = state._readerFlash;
     assert(ui);
     assert(!ui.index.text.includes('中文'), 'exclude visible text from adjacent pages');

@@ -14,7 +14,7 @@ Object.assign(ZoteroVim, {
     style.textContent = `
       #zv-settings-overlay { color-scheme: var(--zv-theme-scheme, dark); }
       #zv-settings-overlay button,
-      #zv-settings-overlay input:not([type=checkbox]) {
+      #zv-settings-overlay input:not([type=checkbox]):not([type=radio]) {
         background: var(--zv-theme-control, #313244); color: var(--zv-theme-text, #cdd6f4); border: 1px solid var(--zv-theme-border, #585b70);
         border-radius: 5px; font: inherit; padding: 4px 8px;
       }
@@ -543,7 +543,7 @@ Object.assign(ZoteroVim, {
 
   _activateSettingsControl(control) {
     control.focus();
-    if (control.matches('button, input[type=checkbox]')) {
+    if (control.matches('button, input[type=checkbox], input[type=radio]')) {
       control.click();
     } else {
       control.select();
@@ -557,7 +557,7 @@ Object.assign(ZoteroVim, {
     }
     const { key } = event;
     const target = ui.doc.activeElement;
-    const inField = target?.matches?.('input:not([type=checkbox])');
+    const inField = target?.matches?.('input:not([type=checkbox]):not([type=radio])');
     const typing = target?.matches?.('input[type=text], input[type=search]');
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
     if (key === 'Tab') {
@@ -636,8 +636,9 @@ Object.assign(ZoteroVim, {
       ui.list.scrollTop += ui.list.clientHeight * 0.8 * (key === 'PageDown' ? 1 : -1);
     } else if (key === 'Enter' && target?.matches?.('input')) {
       event.preventDefault();
-      if (target.type === 'checkbox' && !event.repeat) target.click();
-      else if (target.type !== 'checkbox') ui.input.focus();
+      if (target.type === 'checkbox' || target.type === 'radio') {
+        if (!event.repeat) target.click();
+      } else ui.input.focus();
     }
   },
 });

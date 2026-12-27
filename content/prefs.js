@@ -191,6 +191,7 @@ const ZV_DEFAULT_BINDINGS = {
   "visual:o":       "swapVisualEnds",
   "visual:.":       "repeatLastChange",
   "visual:V":       "flashVisual",
+  "visual:/":       "flashVisual",
   "visual:v":       "exitMode",
   "visual:escape":  "exitMode",
   "cursor:j":       "cursorDown",
@@ -210,6 +211,7 @@ const ZV_DEFAULT_BINDINGS = {
   "cursor:*":       "searchWordForward",
   "cursor:#":       "searchWordBackward",
   "cursor:C":       "flashCursor",
+  "cursor:/":       "flashCursor",
   "cursor:v":       "cursorToVisual",
   "cursor:escape":  "exitMode",
   "insert:escape":  "exitMode",
@@ -350,6 +352,8 @@ var _zvInitStarted = 0;
 var _zvInitObserver = null;
 var _zvLogTS = 0;
 var _zvBindingBaseline = "";
+var _zvTableDefaults = null;
+var _zvResetPending = false;
 
 // Append a diagnostic line to <profile>/zv-startup.log (same file bootstrap.js
 // uses) and mirror it to Zotero.debug.
@@ -473,6 +477,20 @@ function _zvInit() {
     const modesStatus = document.getElementById("zv-modes-status");
     const notesStatus = document.getElementById("zv-notes-status");
 
+    const method = _zvGet("navigation.defaultMethod", "hints") === "flash" ? "flash" : "hints";
+    for (const value of ["hints", "flash"]) {
+      const radio = document.getElementById("zv-nav-" + value);
+      if (!radio) continue;
+      radio.checked = method === value;
+      radio.addEventListener("change", () => {
+        if (radio.checked) _zvChangeNavigation("navigation.defaultMethod", value, modesStatus);
+      });
+    }
+    const slash = document.getElementById("zv-slash-flash");
+    if (slash) {
+      slash.checked = _zvGet("navigation.slashFlash", true);
+      _zvBindCheckbox(slash, value => _zvChangeNavigation("navigation.slashFlash", value, modesStatus));
+    }
     if (visualCb) {
       visualCb.checked = _zvGet("mode.visual.enabled", true);
       _zvSaveCheckbox(visualCb, "mode.visual.enabled", modesStatus);
@@ -664,7 +682,8 @@ function _zvInit() {
 
     if (addBtn)   addBtn.addEventListener("click", _zvAddRow);
     if (resetBtn) resetBtn.addEventListener("click", () => {
-      _zvRenderTable(ZV_DEFAULT_BINDINGS);
+      _zvResetPending = true;
+      _zvRenderTable(_zvDefaults());
       if (typeof ZV_SETTINGS_PANE === "undefined") _zvSaveBindings();
     });
 
@@ -947,27 +966,84 @@ function _zvInitCustomTheme(editor) {
 
 // ── Table helpers ─────────────────────────────────────────────────────────────
 
-// Match ZoteroVim.getBindings: null suppresses a default; strings are overrides.
-function _zvLoadBindings() {
-  const bindings = Object.assign({}, ZV_DEFAULT_BINDINGS);
+// Keep in sync with ZoteroVim._defaultBindings (checked by tools/check-bindings.js).
+function _zvDefaults() {
+  const bindings = { ...ZV_DEFAULT_BINDINGS };
+  if (_zvGet("navigation.defaultMethod", "hints") === "flash") {
+    for (const key of ["v", "c"]) {
+      const lower = "normal:" + key;
+      const upper = "normal:" + key.toUpperCase();
+      [bindings[lower], bindings[upper]] = [bindings[upper], bindings[lower]];
+    }
+  }
+  if (!_zvGet("navigation.slashFlash", true)) {
+    delete bindings["visual:/"];
+    delete bindings["cursor:/"];
+  }
+  return bindings;
+}
+
+function _zvOverrides() {
   try {
     const saved = JSON.parse(_zvGet("bindings", "") || "{}");
-    if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      if (typeof saved["normal: r"] === "string" && saved["normal: r"]) {
-        delete bindings["normal: rr"];
-        delete bindings["normal: rt"];
-        delete bindings["normal: rn"];
-      }
-      if (typeof saved["main: r"] === "string" && saved["main: r"]) {
-        delete bindings["main: rn"];
-      }
-      for (const [key, action] of Object.entries(saved)) {
-        if (action === null) delete bindings[key];
-        else if (typeof action === "string" && action) bindings[key] = action;
-      }
-    }
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved;
   } catch (_) {}
+  return {};
+}
+
+function _zvLoadBindings(saved = _zvOverrides()) {
+  const bindings = _zvDefaults();
+  if (typeof saved["normal: r"] === "string" && saved["normal: r"]) {
+    delete bindings["normal: rr"];
+    delete bindings["normal: rt"];
+    delete bindings["normal: rn"];
+  }
+  if (typeof saved["main: r"] === "string" && saved["main: r"]) delete bindings["main: rn"];
+  for (const [key, action] of Object.entries(saved)) {
+    if (action === null) delete bindings[key];
+    else if (typeof action === "string" && action) bindings[key] = action;
+  }
   return bindings;
+}
+
+/** Compare drafts with the defaults in effect when the table was drawn. */
+function _zvBindingOverrides(bindings) {
+  const defaults = _zvTableDefaults || _zvDefaults();
+  const overrides = {};
+  for (const key of Object.keys(defaults)) {
+    if (!Object.prototype.hasOwnProperty.call(bindings, key)) overrides[key] = null;
+  }
+  for (const [key, action] of Object.entries(bindings)) {
+    if (action !== defaults[key]) overrides[key] = action;
+  }
+  // An explicit override can coincide with one preset, or hide a disabled alias.
+  if (!_zvResetPending) {
+    const saved = _zvOverrides();
+    for (const key of ["normal:v", "normal:V", "normal:c", "normal:C", "visual:/", "cursor:/"]) {
+      if (saved[key] === null && !(key in bindings)) overrides[key] = null;
+      if (typeof saved[key] === "string" && saved[key] === bindings[key]) overrides[key] = saved[key];
+    }
+  }
+  return overrides;
+}
+
+function _zvChangeNavigation(key, value, status) {
+  const lang = ZV_I18N_CURRENT_LANG();
+  if (!_zvSet(key, value)) {
+    if (status) status.textContent = ZV_I18N_STR("zv.bindings.error.save", lang);
+    return;
+  }
+  _zvFlashStatus(status, ZV_I18N_STR("zv.status.saved", lang), "#5FB236");
+  if (!_zvTableDefaults) return;
+  const draft = _zvHasBindingDraft();
+  const bindings = draft && _zvReadTable();
+  // Leave incomplete rows in place. Apply will rebase them after validation.
+  if (draft && !bindings) return;
+  const overrides = draft ? _zvBindingOverrides(bindings) : null;
+  const live = _zvLoadBindings();
+  _zvBindingBaseline = JSON.stringify(_zvBindingsToRows(live).map(({ mode, key, action }) =>
+    JSON.stringify([mode, _zvKeyToDisplay(key), action])).sort());
+  _zvRenderTable(draft ? _zvLoadBindings(overrides) : live, true);
 }
 
 function _zvBindingsToRows(bindings) {
@@ -1082,14 +1158,27 @@ function _zvMakeRow(mode, key, action, isNew) {
   return tr;
 }
 
-function _zvRenderTable(bindings) {
+function _zvRenderTable(bindings, reuse = false) {
   const tbody = document.getElementById("zv-bindings-body");
   if (!tbody) return;
+  _zvTableDefaults = _zvDefaults();
+  // Each action selector contains the entire action list. Reuse unchanged rows
+  // when switching presets instead of rebuilding tens of thousands of options.
+  const existing = new Map();
+  if (reuse) {
+    for (const tr of tbody.querySelectorAll("tr")) {
+      if (tr.dataset.newRow) continue;
+      const full = tr.dataset.mode + ":" + _zvKeyFromDisplay(tr.querySelector("input").value);
+      if (bindings[full] === tr.querySelector("select").value) existing.set(full, tr);
+    }
+  }
   tbody.innerHTML = "";
   for (const { mode, key, action } of _zvBindingsToRows(bindings)) {
-    tbody.appendChild(_zvMakeRow(mode, key, action, false));
+    tbody.appendChild(existing.get(mode + ":" + key) || _zvMakeRow(mode, key, action, false));
   }
   _zvReadTable();
+  const search = document.getElementById("zv-bindings-search");
+  if (search?.value) search.dispatchEvent(new window.Event("input"));
 }
 
 function _zvAddRow() {
@@ -1185,21 +1274,21 @@ function _zvBindingDraftSignature() {
 }
 
 function _zvHasBindingDraft() {
-  return _zvBindingDraftSignature() !== _zvBindingBaseline;
+  return _zvResetPending || _zvBindingDraftSignature() !== _zvBindingBaseline;
 }
 
 function _zvSaveBindings() {
   const bindings = _zvReadTable();
   if (!bindings) return false;
-  const overrides = {};
-  for (const key of Object.keys(ZV_DEFAULT_BINDINGS)) {
-    if (!Object.prototype.hasOwnProperty.call(bindings, key)) overrides[key] = null;
-  }
-  for (const [key, action] of Object.entries(bindings)) {
-    if (action !== ZV_DEFAULT_BINDINGS[key]) overrides[key] = action;
-  }
+  const overrides = _zvBindingOverrides(bindings);
   const saved = _zvSet("bindings", Object.keys(overrides).length ? JSON.stringify(overrides) : "");
   if (saved) {
+    _zvResetPending = false;
+    const defaults = _zvDefaults();
+    if (defaults["normal:v"] !== _zvTableDefaults["normal:v"]
+        || defaults["visual:/"] !== _zvTableDefaults["visual:/"]) {
+      _zvRenderTable(_zvLoadBindings());
+    }
     _zvBindingBaseline = _zvBindingDraftSignature();
   } else {
     const status = document.getElementById("zv-bindings-status");

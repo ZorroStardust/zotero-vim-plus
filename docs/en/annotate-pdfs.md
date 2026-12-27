@@ -71,7 +71,15 @@ yellow, `Zr` for red, `Zg` for green, `Zb` for blue, or `Zp` for purple.
 
 ## Find and select a visible word with Flash
 
-With the PDF focused, press `Shift+V` (`V`)
+Open **Reader** in the plugin preferences or the `Space p` settings panel.
+In Normal mode, `v` / `c` use letter hints by default. Choose **Flash search** to
+swap them with `Shift+V` / `Shift+C`. Custom bindings and explicit unbindings take priority.
+
+In Visual or Cursor mode, `/` also opens Flash by default, including during `ze`
+range edits. You can turn this shortcut off independently. Normal mode keeps
+`/` for full-document search.
+
+With the default settings and the PDF focused, press `Shift+V` (`V`)
 and type part of a word or phrase visible in the current pane. Type a result's
 hint letters or click its badge to select the full match. Press `Enter` to
 choose the match nearest the center of the viewport. You can then extend the

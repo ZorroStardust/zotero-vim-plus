@@ -310,6 +310,7 @@ Object.assign(ZoteroVim, {
       seen.add(id);
       rows.push({ category, scope, key, en, zh, action, custom, search });
     };
+    const defaults = this._defaultBindings();
     const bindings = this.getBindings();
     for (const [binding, action] of Object.entries(bindings)) {
       const colon = binding.indexOf(':');
@@ -320,7 +321,7 @@ Object.assign(ZoteroVim, {
       const display = this._shortcutKeyDisplay(key) + (find ? ' + {char}' : '');
       const en = this._shortcutActionLabel(action, false);
       const zh = this._shortcutActionLabel(action, true);
-      const custom = this.DEFAULT_BINDINGS[binding] !== action;
+      const custom = defaults[binding] !== action;
       add(mode === 'main' ? 'library' : 'reader', mode, display, en, zh, action, custom);
       if (mode === 'main' && this._noteInheritsMainBinding(key, action)) {
         add('notes', 'noteNormal', display, en, zh, action, custom);

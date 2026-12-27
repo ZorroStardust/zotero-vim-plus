@@ -202,6 +202,24 @@
         data-i18n="zv.mode.insert"
         label="Enable Insert / passthrough mode (i — disable vim keys temporarily)" />
     </hbox>
+    <html:fieldset style="margin: 10px 0 4px; padding: 6px 10px;">
+      <html:legend data-i18n="zv.navigation.method">Normal mode text navigation</html:legend>
+      <html:label>
+        <html:input type="radio" name="zv-navigation" id="zv-nav-hints" value="hints" />
+        <html:span data-i18n="zv.navigation.hints">Letter hints</html:span>
+      </html:label>
+      <html:label style="margin-left: 16px;">
+        <html:input type="radio" name="zv-navigation" id="zv-nav-flash" value="flash" />
+        <html:span data-i18n="zv.navigation.flash">Flash search</html:span>
+      </html:label>
+      <html:p data-i18n="zv.navigation.help" style="margin: 5px 0;">
+        v / c use the selected method. Shift+V / Shift+C use the other method.
+      </html:p>
+    </html:fieldset>
+    <hbox align="center" style="margin-top: 4px;">
+      <checkbox id="zv-slash-flash" data-i18n="zv.navigation.slash"
+        label="Use / for Flash in Visual and Cursor modes, including annotation range editing" />
+    </hbox>
     <hbox align="center" style="margin-top: 8px;">
       <html:label for="zv-reader-progress"
         data-i18n="zv.reader.progress"

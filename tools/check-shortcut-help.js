@@ -158,6 +158,19 @@ check('bare / keeps document search and Insert mode keeps native typing', () => 
   assert.equal(f.z._shortcutHelpForWindow(f.win), null);
 });
 
+check('help treats the selected navigation defaults as built-in and shows manual overrides', () => {
+  const { z, values } = fixture();
+  values.set('navigation.defaultMethod', 'flash');
+  values.set('navigation.slashFlash', false);
+  values.set('bindings', JSON.stringify({ 'normal:c': 'scrollDown' }));
+  const rows = z._shortcutHelpRows();
+  const v = rows.find(row => row.scope === 'normal' && row.key === 'v');
+  assert.equal(v.action, 'flashVisual');
+  assert.equal(v.custom, false);
+  assert(rows.find(row => row.scope === 'normal' && row.key === 'c').custom);
+  assert(!rows.some(row => row.scope === 'cursor' && row.key === '/'));
+});
+
 check('Flash C/V repeat in the initiating split and keep a Visual selection visible', () => {
   const cases = [['C', 'cursor', 7, false], ['V', 'visual', 15, false], ['V', 'visual', 15, true]];
   for (const [key, mode, endOffset, nativeHighlight] of cases) {
@@ -255,7 +268,7 @@ check('Flash C/V repeat in the initiating split and keep a Visual selection visi
       ? [['after', 7, 21], ['before', 15, 0], ['last', 7, 26], ['matching', 7, 15]]
       : [['after', 16, 16], ['before', 0, 0], ['last', 22, 22]]) {
       const [start, end] = [sel.anchorOffset, sel.focusOffset].sort((a, b) => a - b);
-      f.pdfKey(key, secondary);
+      f.pdfKey(query === 'after' ? '/' : key, secondary);
       const repeat = state._readerFlash;
       assert(repeat, query);
       if (mode === 'visual') {

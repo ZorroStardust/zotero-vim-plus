@@ -198,6 +198,7 @@ var ZoteroVim = {
     'visual:.':       'repeatLastChange',
     // Visual mode — exit
     'visual:V':       'flashVisual',
+    'visual:/':       'flashVisual',
     'visual:v':       'exitMode',
     'visual:escape':  'exitMode',
 
@@ -219,6 +220,7 @@ var ZoteroVim = {
     'cursor:*':       'searchWordForward',
     'cursor:#':       'searchWordBackward',
     'cursor:C':       'flashCursor',
+    'cursor:/':       'flashCursor',
     'cursor:v':       'cursorToVisual',
     'cursor:escape':  'exitMode',
 
@@ -424,8 +426,25 @@ var ZoteroVim = {
     return text === key ? fallback : text;
   },
 
+  /** Apply navigation preferences before explicit bindings and unbindings. */
+  _defaultBindings() {
+    const bindings = { ...this.DEFAULT_BINDINGS };
+    if (this.getPref('navigation.defaultMethod', 'hints') === 'flash') {
+      for (const key of ['v', 'c']) {
+        const lower = 'normal:' + key;
+        const upper = 'normal:' + key.toUpperCase();
+        [bindings[lower], bindings[upper]] = [bindings[upper], bindings[lower]];
+      }
+    }
+    if (!this.getPref('navigation.slashFlash', true)) {
+      delete bindings['visual:/'];
+      delete bindings['cursor:/'];
+    }
+    return bindings;
+  },
+
   getBindings() {
-    const bindings = Object.assign({}, this.DEFAULT_BINDINGS);
+    const bindings = this._defaultBindings();
     try {
       const saved = JSON.parse(this.getPref('bindings', '') || '{}');
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {

@@ -17,7 +17,7 @@ En el [sitio web oficial de Zotero Vim Plus](https://zorrostardust.github.io/zot
 
 [![Demostración de Zotero Vim Plus sin sonido](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/es-ES.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/es-ES.gif)
 
-**v2.1.0** · En el PDF original, pulsa `zX`, escribe el texto y pulsa `Ctrl+Intro` para ver la vista previa. Cambia de posición con `Tab` y guarda con `Intro`.
+**[v2.2.0](https://github.com/ZorroStardust/zotero-vim-plus/releases/tag/v2.2.0)** · En el PDF original, busca una referencia con `Space f r` y recorre sus citas con `[r` / `]r`. Usa `Space z g` para ver las miniaturas en una cuadrícula de 3×3, `Space z p` para ajustar la página y `Space z w` para ajustar el ancho.
 
 ## Instalación
 

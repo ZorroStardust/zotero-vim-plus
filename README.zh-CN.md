@@ -17,7 +17,7 @@
 
 [![Zotero Vim Plus 无声演示](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/zh-CN.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/zh-CN.gif)
 
-**v2.1.0** · 在原始 PDF 中按 `zX` 输入页边文字，按 `Ctrl+Enter` 预览排版，用 `Tab` 切换空白位置，按 `Enter` 保存。在 Zotero 10 阅读模式中也能按 `f` 查阅引文。
+**[v2.2.0](https://github.com/ZorroStardust/zotero-vim-plus/releases/tag/v2.2.0)** · 在原始 PDF 中按 `Space f r` 搜索引用文献，跳转后用 `[r` / `]r` 逐处查看正文引用。按 `Space z g` 打开九宫格，`Space z p` 适应整页，`Space z w` 适应宽度。
 
 ## 安装
 

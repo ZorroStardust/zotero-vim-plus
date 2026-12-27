@@ -17,7 +17,7 @@ Visit the [official Zotero Vim Plus website](https://zorrostardust.github.io/zot
 
 [![Zotero Vim Plus demo without audio](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/en.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/en.gif)
 
-**v2.1.0** · In the original PDF, press `zX`, write a margin note and press `Ctrl+Enter` to preview it. Use `Tab` to compare positions and `Enter` to save. Press `f` to follow a citation, including in Zotero 10 Reading Mode.
+**[v2.2.0](https://github.com/ZorroStardust/zotero-vim-plus/releases/tag/v2.2.0)** · In the original PDF, use `Space f r` to find a cited work, then `[r` / `]r` to revisit its citations. Press `Space z g` for a 3×3 page preview, `Space z p` to fit the page or `Space z w` to fit the width.
 
 ## Installation
 

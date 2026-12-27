@@ -14,7 +14,7 @@
 
 [![Демонстрация Zotero Vim Plus без звука](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ru.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ru.gif)
 
-**v2.1.0** · В исходном PDF нажмите `zX`, введите текст на полях и нажмите `Ctrl+Enter` для предпросмотра. Выберите позицию клавишей `Tab` и сохраните с помощью `Enter`.
+**[v2.2.0](https://github.com/ZorroStardust/zotero-vim-plus/releases/tag/v2.2.0)** · В исходном PDF нажмите `Space f r`, чтобы найти источник, и переходите между его упоминаниями с помощью `[r` / `]r`. Клавиши `Space z g` открывают сетку миниатюр 3×3, `Space z p` показывают страницу целиком, а `Space z w` подгоняют её по ширине.
 
 ## Установка
 

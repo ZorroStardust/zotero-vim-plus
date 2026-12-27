@@ -16,6 +16,8 @@ Lade die [XPI-Datei](https://github.com/ZorroStardust/zotero-vim-plus/releases/l
 
 Klicke in die Seite. Mit `j` / `k` scrollst du, mit `h` / `l` wechselst du die Seite. Suche mit `/`, bestätige mit `Enter` und wechsle zwischen Treffern mit `n` / `N`. Mit `Space f h` durchsuchst du die Gliederung, mit `Space f g` die Bild- und Tabellenbeschriftungen. `f` zeigt Hinweise für sichtbare Links und Anmerkungen. Zum Ändern des PDF-Designs drückst du `Space r t`, dann `f` und die angezeigten Buchstaben.
 
+Suche im Original-PDF mit `Space f r` eine zitierte Quelle und wechsle mit `[r` / `]r` zwischen ihren Zitierstellen. `Space z g` öffnet die 3×3-Seitenvorschau, `Space z p` zeigt die ganze Seite und `Space z w` passt die Seitenbreite an.
+
 <a id="annotate-pdfs"></a>
 
 ## Text auswählen und kommentieren

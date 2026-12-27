@@ -14,7 +14,7 @@ macOS、Linux、Windows の **Zotero 7～11** に対応しています。
 
 [![Zotero Vim Plus の無音デモ](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ja.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ja.gif)
 
-**v2.1.0** · 元の PDF で `zX` を押して余白に書き込む文章を入力し、`Ctrl+Enter` でプレビューします。`Tab` で位置を切り替え、`Enter` で保存します。
+**[v2.2.0](https://github.com/ZorroStardust/zotero-vim-plus/releases/tag/v2.2.0)** · 元の PDF で `Space f r` を押して引用文献を検索し、`[r` / `]r` で本文中の引用箇所を移動できます。`Space z g` で 3×3 のサムネイルを表示し、`Space z p` でページ全体に、`Space z w` で幅に合わせます。
 
 ## インストール
 

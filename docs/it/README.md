@@ -16,6 +16,8 @@ Scarica il [file XPI](https://github.com/ZorroStardust/zotero-vim-plus/releases/
 
 Fai clic nella pagina. Usa `j` / `k` per scorrere e `h` / `l` per cambiare pagina. Premi `/` per cercare, conferma con `Invio` e passa tra i risultati con `n` / `N`. Usa `Space f h` per cercare nell’indice, `Space f g` per le didascalie di figure e tabelle e `f` per mostrare i suggerimenti sui link e sulle annotazioni visibili. Per cambiare il tema del PDF premi `Space r t`, poi `f` e le lettere del tema.
 
+Nel PDF originale, cerca un riferimento con `Space f r` e scorri le sue citazioni con `[r` / `]r`. Usa `Space z g` per le miniature in una griglia 3×3, `Space z p` per vedere la pagina intera e `Space z w` per adattare la larghezza.
+
 <a id="annotate-pdfs"></a>
 
 ## Selezionare e annotare

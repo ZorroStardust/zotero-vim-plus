@@ -14,7 +14,7 @@ macOS, Linux, Windows의 **Zotero 7–11**을 지원합니다.
 
 [![Zotero Vim Plus 무음 시연](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ko.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/ko.gif)
 
-**v2.1.0** · 원본 PDF에서 `zX`로 여백에 넣을 글을 입력하고 `Ctrl+Enter`로 미리 봅니다. `Tab`으로 위치를 바꾸고 `Enter`로 저장합니다.
+**[v2.2.0](https://github.com/ZorroStardust/zotero-vim-plus/releases/tag/v2.2.0)** · 원본 PDF에서 `Space f r`로 인용 문헌을 검색하고 `[r` / `]r`로 본문의 인용 위치를 이동합니다. `Space z g`로 3×3 미리보기를 열고 `Space z p`로 페이지 전체에, `Space z w`로 너비에 맞춥니다.
 
 ## 설치
 

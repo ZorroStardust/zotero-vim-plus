@@ -14,7 +14,7 @@ Auf der [offiziellen Website von Zotero Vim Plus](https://zorrostardust.github.i
 
 [![Stumme Demonstration von Zotero Vim Plus](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/de.gif)](https://zorrostardust.github.io/zotero-vim-plus/assets/demo/de.gif)
 
-**v2.1.0** · Im Original-PDF mit `zX` eine Randnotiz schreiben und mit `Strg+Enter` die Vorschau öffnen. Mit `Tab` die Position wechseln und mit `Enter` speichern.
+**[v2.2.0](https://github.com/ZorroStardust/zotero-vim-plus/releases/tag/v2.2.0)** · Suche im Original-PDF mit `Space f r` eine zitierte Quelle und wechsle mit `[r` / `]r` zwischen ihren Zitierstellen. `Space z g` öffnet die 3×3-Seitenvorschau, `Space z p` zeigt die ganze Seite und `Space z w` passt die Seitenbreite an.
 
 ## Installation
 

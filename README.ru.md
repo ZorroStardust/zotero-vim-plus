@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es-ES.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [Deutsch](README.de.md) · Русский
 
 Читайте и аннотируйте статьи с помощью клавиш в стиле Vim и продолжайте работу
-в редакторе форматированных заметок Zotero. Поддерживаются **Zotero 7–10** на macOS, Linux и Windows.
+в редакторе форматированных заметок Zotero. Поддерживаются **Zotero 7–11** на macOS, Linux и Windows.
 
 На [официальном сайте Zotero Vim Plus](https://zorrostardust.github.io/zotero-vim-plus/ru/) можно посмотреть демонстрацию, скачать дополнение и прочитать руководства на девяти языках.
 

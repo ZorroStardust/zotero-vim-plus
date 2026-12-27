@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md) · [Español](README.es-ES.md) · [�
 <a name="features"></a>
 
 Read and annotate papers with Vim-style keys, then keep typing in Zotero's rich-text
-note editor. Supports **Zotero 7–10** on macOS, Linux, and Windows.
+note editor. Supports **Zotero 7–11** on macOS, Linux, and Windows.
 
 Visit the [official Zotero Vim Plus website](https://zorrostardust.github.io/zotero-vim-plus/) to watch the demo, download the plugin, and browse guides in nine languages.
 

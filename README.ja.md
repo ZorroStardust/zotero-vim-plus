@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es-ES.md) · 日本語 · [한국어](README.ko.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
 Vim 風のキー操作で論文を読み、PDF に注釈を付け、Zotero のリッチテキストノートを編集できます。
-macOS、Linux、Windows の **Zotero 7～10** に対応しています。
+macOS、Linux、Windows の **Zotero 7～11** に対応しています。
 
 [Zotero Vim Plus の公式サイト](https://zorrostardust.github.io/zotero-vim-plus/ja/)では、デモの視聴、プラグインのダウンロード、9 言語のガイドの閲覧ができます。
 

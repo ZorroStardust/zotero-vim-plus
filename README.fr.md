@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es-ES.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · Français · [Italiano](README.it.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
 Lisez et annotez des articles, puis modifiez vos notes avec mise en forme dans Zotero
-à l’aide de raccourcis inspirés de Vim. Compatible avec **Zotero 7 à 10** sur macOS, Linux et Windows.
+à l’aide de raccourcis inspirés de Vim. Compatible avec **Zotero 7 à 11** sur macOS, Linux et Windows.
 
 Le [site officiel de Zotero Vim Plus](https://zorrostardust.github.io/zotero-vim-plus/fr/) permet de voir la démonstration, de télécharger l’extension et de consulter les guides en neuf langues.
 

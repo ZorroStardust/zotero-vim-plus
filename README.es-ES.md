@@ -6,7 +6,7 @@
 <a name="características"></a>
 
 Lee y anota artículos con teclas al estilo de Vim y sigue escribiendo en el editor
-de notas con formato de Zotero. Compatible con **Zotero 7–10** en macOS, Linux y Windows.
+de notas con formato de Zotero. Compatible con **Zotero 7–11** en macOS, Linux y Windows.
 
 En el [sitio web oficial de Zotero Vim Plus](https://zorrostardust.github.io/zotero-vim-plus/es-ES/) puedes ver la demostración, descargar el complemento y consultar las guías en nueve idiomas.
 

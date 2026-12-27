@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es-ES.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · Italiano · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
 Leggi e annota articoli con tasti in stile Vim, poi continua a scrivere nell’editor di note
-con testo formattato di Zotero. Compatibile con **Zotero 7–10** su macOS, Linux e Windows.
+con testo formattato di Zotero. Compatibile con **Zotero 7–11** su macOS, Linux e Windows.
 
 Visita il [sito ufficiale di Zotero Vim Plus](https://zorrostardust.github.io/zotero-vim-plus/it/) per vedere la dimostrazione, scaricare il componente aggiuntivo e consultare le guide in nove lingue.
 

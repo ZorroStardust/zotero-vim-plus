@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es-ES.md) · [日本語](README.ja.md) · 한국어 · [Français](README.fr.md) · [Italiano](README.it.md) · [Deutsch](README.de.md) · [Русский](README.ru.md)
 
 Vim 스타일 키로 논문을 읽고 PDF에 주석을 단 뒤 Zotero의 서식 있는 노트를 편집할 수 있습니다.
-macOS, Linux, Windows의 **Zotero 7–10**을 지원합니다.
+macOS, Linux, Windows의 **Zotero 7–11**을 지원합니다.
 
 [Zotero Vim Plus 공식 웹사이트](https://zorrostardust.github.io/zotero-vim-plus/ko/)에서 시연을 보고 플러그인을 내려받거나 9개 언어로 제공되는 가이드를 읽을 수 있습니다.
 

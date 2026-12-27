@@ -818,6 +818,9 @@ var ZoteroVim = {
         speed: 0,
         rafId: null,
         lastTS: 0,
+        carry: 0,
+        config: null,
+        container: null,
       },
       sidebarNavActive: false,
       sidebarOutlineIndex: -1,
@@ -2102,6 +2105,13 @@ var ZoteroVim = {
     return null;
   },
 
+  /**
+   * Start (or retarget) continuous scrolling while j/k/H/L is held.
+   * The scroll config and container are snapshotted once per hold so the
+   * per-frame tick does no pref reads or DOM lookups; fractional per-frame
+   * deltas are accumulated and applied in whole device pixels so steps stay
+   * even and no distance is lost to rounding on high-refresh displays.
+   */
   _startSmoothHoldScroll(state, pdfWin, spec) {
     const hold = state.smoothHold;
     if (!hold) return;
@@ -2119,12 +2129,12 @@ var ZoteroVim = {
     hold.direction = spec.direction;
     hold.lastTS = 0;
     hold.speed = sameVector ? Math.max(startSpeed, hold.speed) : startSpeed;
+    hold.config = config;
+    hold.container = this._getScrollContainer(pdfWin);
+    if (!sameVector) hold.carry = 0;
 
     // Immediate response on keydown so short taps still feel consistent.
-    const kick = hold.direction * (startSpeed / 120);
-    const kickDX = hold.axis === 'x' ? kick : 0;
-    const kickDY = hold.axis === 'y' ? kick : 0;
-    this._scrollContainerBy(this._getScrollContainer(pdfWin), kickDX, kickDY);
+    this._smoothHoldScrollBy(hold, pdfWin, hold.direction * (startSpeed / 120));
 
     if (hold.rafId) return;
 
@@ -2135,7 +2145,7 @@ var ZoteroVim = {
         return;
       }
 
-      const frameConfig = this.getSmoothScrollConfig();
+      const frameConfig = hold.config || config;
 
       if (!hold.lastTS) {
         hold.lastTS = ts;
@@ -2148,7 +2158,8 @@ var ZoteroVim = {
           // Constant-velocity mode: no acceleration curve.
           hold.speed = frameConfig.followSpeed;
         } else {
-          hold.speed = Math.min(frameConfig.maxSpeed, Math.max(frameConfig.initialSpeed, hold.speed + frameConfig.acceleration * dt));
+          hold.speed = Math.min(frameConfig.maxSpeed,
+            Math.max(frameConfig.initialSpeed, hold.speed + frameConfig.acceleration * dt));
         }
       } else if (hold.releasing) {
         hold.speed = Math.max(0, hold.speed - frameConfig.deceleration * dt);
@@ -2158,14 +2169,32 @@ var ZoteroVim = {
         }
       }
 
-      const delta = hold.direction * hold.speed * dt;
-      const dx = hold.axis === 'x' ? delta : 0;
-      const dy = hold.axis === 'y' ? delta : 0;
-      this._scrollContainerBy(this._getScrollContainer(pdfWin), dx, dy);
+      this._smoothHoldScrollBy(hold, pdfWin, hold.direction * hold.speed * dt);
       hold.rafId = pdfWin.requestAnimationFrame(tick);
     };
 
     hold.rafId = pdfWin.requestAnimationFrame(tick);
+  },
+
+  /**
+   * Scroll the held container by `delta` CSS px along the hold axis, snapped
+   * to whole device pixels. The unapplied remainder is carried to the next
+   * frame. Re-resolves the container if the cached one was detached (e.g.
+   * the view was rebuilt mid-hold).
+   */
+  _smoothHoldScrollBy(hold, pdfWin, delta) {
+    let container = hold.container;
+    if (!container || !container.isConnected) {
+      container = hold.container = this._getScrollContainer(pdfWin);
+    }
+    let dpr = 1;
+    try { dpr = pdfWin.devicePixelRatio || 1; } catch (_) {}
+    const total = (hold.carry || 0) + delta;
+    const applied = Math.trunc(total * dpr) / dpr;
+    hold.carry = total - applied;
+    if (!applied) return;
+    if (hold.axis === 'x') this._scrollContainerBy(container, applied, 0);
+    else this._scrollContainerBy(container, 0, applied);
   },
 
   _stopSmoothHoldScroll(state, pdfWin, immediate = true) {
@@ -2184,6 +2213,9 @@ var ZoteroVim = {
     hold.direction = 0;
     hold.speed = 0;
     hold.lastTS = 0;
+    hold.carry = 0;
+    hold.config = null;
+    hold.container = null;
     if (hold.rafId) {
       try { pdfWin?.cancelAnimationFrame(hold.rafId); } catch (_) {}
       hold.rafId = null;

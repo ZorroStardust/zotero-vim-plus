@@ -5420,15 +5420,191 @@ Object.assign(ZoteroVim, {
     }
   },
 
-  /**
-   * Compute PDF-coordinate rects from the current DOM selection and create
-   * a Zotero annotation item directly via the Items API.
-   *
-   * This bypasses renderTextSelectionPopup entirely — useful when the
-   * selection was built programmatically and that event didn't fire.
-   */
-  async _createAnnotationFromSelection(reader, state, pdfWin, type, color, opts = null) {
-    Zotero.debug('[ZoteroVim] _createAnnotation: start type=' + type + ' color=' + color);
+  // ── Edit an existing single-page text annotation ──────────────────────────
+
+  /** Recover endpoints in logical reading order. Never guess from text alone. */
+  _annotationRangePoints(pdfWin, keys, position, text) {
+    const { pageIndex, rects } = position;
+    const viewer = pdfWin.PDFViewerApplication.pdfViewer;
+    const vp = (viewer.getPageView?.(pageIndex) || viewer._pages?.[pageIndex])?.viewport;
+    const items = keys.items.filter(item => item.pageIdx === pageIndex);
+    const page = items[0]?.page;
+    if (!page || !vp?.convertToViewportRectangle || !rects?.length) return null;
+    const canvas = page.querySelector('.canvasWrapper canvas');
+    const origin = (canvas || page).getBoundingClientRect();
+    const x = origin.left + (canvas ? 0 : page.clientLeft || 0);
+    const y = origin.top + (canvas ? 0 : page.clientTop || 0);
+    const boxes = rects.map(rect => {
+      const [a, b, c, d] = vp.convertToViewportRectangle(
+        Components.utils.cloneInto(rect, pdfWin));
+      return { left: x + Math.min(a, c), right: x + Math.max(a, c),
+        top: y + Math.min(b, d), bottom: y + Math.max(b, d), hit: false };
+    });
+
+    const doc = pdfWin.document;
+    const range = doc.createRange();
+    let anchor, focus;
+    let gap = false;
+    for (const { node, rect } of items) {
+      const nearby = boxes.filter(r => r.left < rect.right && r.right > rect.left
+        && r.top < rect.bottom && r.bottom > rect.top);
+      if (!nearby.length) {
+        if (anchor && node.data.trim()) gap = true;
+        continue;
+      }
+      let offset = 0;
+      for (const ch of node.data) {
+        const start = offset;
+        offset += ch.length;
+        if (!ch.trim()) continue;
+        range.setStart(node, start);
+        range.setEnd(node, offset);
+        const glyph = range.getClientRects()[0];
+        if (!glyph) return null;
+        const cx = (glyph.left + glyph.right) / 2;
+        const cy = (glyph.top + glyph.bottom) / 2;
+        let inside = false;
+        for (const r of nearby) {
+          if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) {
+            r.hit = inside = true;
+          }
+        }
+        if (!inside) {
+          if (anchor) gap = true;
+          continue;
+        }
+        if (gap) return null;
+        anchor ||= { node, offset: start };
+        focus = { node, offset };
+      }
+    }
+    if (!anchor || boxes.some(r => !r.hit)) return null;
+    const result = this._readerVisualRuns(doc, anchor, focus, keys);
+    if (!result || !text) return null;
+    const normalize = s => s.normalize('NFKC').replace(/-\s*\n/g, '').replace(/[\s\u00ad]/g, '');
+    // Plugin-created annotations may already have replaced newlines with spaces.
+    if (normalize(result.text) !== normalize(text)
+        && normalize(this._normalizeReaderSelectionText(result.text)) !== normalize(text)) return null;
+    return { anchor, focus };
+  },
+
+  _annotationRangeSnapshot(item) {
+    return JSON.stringify([item.id, item.key, item.annotationType, item.annotationText,
+      item.annotationPosition, item.annotationSortIndex, item.dateModified]);
+  },
+
+  _startAnnotationRangeEdit(state, reader, pdfWin, item) {
+    const zh = this._isZhLocale();
+    const warn = (en, cn) => this._showStatus(state, zh ? cn : en, 2400);
+    const view = this._readerSplitForWindow(reader, pdfWin)?.view;
+    if (!view || this._isReadingModeDocument?.(pdfWin.document)) {
+      return warn('Switch to the original PDF', '请切换到原始 PDF 视图');
+    }
+    if (view._readOnly || this._annotationStyleTarget(state, reader) !== item) {
+      return warn('Read-only annotation', '无法修改只读或外部标注');
+    }
+    if (!this.isModeEnabled('visual')) return warn('Enable Visual mode', '请启用可视模式');
+    try {
+      const position = JSON.parse(item.annotationPosition);
+      if (position.nextPageRects?.length) {
+        return warn('Only single-page ranges are supported', '仅支持单页标注');
+      }
+      const keys = this._readingOrderKeys(pdfWin.document, state);
+      const points = this._annotationRangePoints(pdfWin, keys, position, item.annotationText);
+      if (points) {
+        pdfWin.focus();
+        if (this._applyReaderVisualSelection(state, pdfWin, points.anchor, points.focus, { keys })) {
+          const win = reader._window || reader._iframe?.ownerDocument?.defaultView;
+          state.annotationRangeEdit = { reader, pdfWin, view, item, win,
+            tab: win?.Zotero_Tabs?.selectedID, pageIndex: position.pageIndex,
+            pdf: pdfWin.PDFViewerApplication.pdfDocument,
+            points, snapshot: this._annotationRangeSnapshot(item) };
+          this._setMode(state, 'visual');
+          return;
+        }
+      }
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] Cannot restore annotation range: ' + e);
+    }
+    warn('Cannot match this annotation to PDF text', '无法准确还原标注范围，未修改');
+  },
+
+  _annotationRangeCurrent(state, edit) {
+    const { reader, pdfWin, view, win } = edit;
+    return state.annotationRangeEdit === edit && state.mode === 'visual'
+      && edit.tab === win?.Zotero_Tabs?.selectedID && !pdfWin.closed
+      && (state.activePdfWin || state.pdfWin) === pdfWin
+      && this._readerSplitForWindow(reader, pdfWin)?.view === view
+      && pdfWin.PDFViewerApplication?.pdfDocument === edit.pdf
+      && !!this._orderedReaderVisual(state, pdfWin);
+  },
+
+  /** Commit only the range fields on the original item, after rechecking the live target. */
+  async _saveAnnotationRange(state, edit) {
+    if (edit.saving) return;
+    edit.saving = true;
+    const { pdfWin, reader, item } = edit;
+    const zh = this._isZhLocale();
+    const ordered = this._orderedReaderVisual(state, pdfWin);
+    try {
+      if (!ordered?.text.trim() || ordered.runs.some(({ page }) =>
+        Number(page?.dataset.pageNumber) !== edit.pageIndex + 1)) {
+        this._showStatus(state, zh ? '请在原页选择文本' : 'Select text on the original page');
+        return;
+      }
+      const same = (a, b) => a.node === b.node && a.offset === b.offset;
+      const { anchor, focus } = edit.points;
+      if ((same(anchor, ordered.anchor) && same(focus, ordered.focus))
+          || (same(anchor, ordered.focus) && same(focus, ordered.anchor))) {
+        this._setMode(state, 'normal');
+        return;
+      }
+      const data = await this._annotationSelectionData(state, pdfWin, edit.view);
+      if (!data || state.annotationRangeEdit !== edit) return;
+      const { position, text, sortIndex } = data;
+      await Zotero.DB.executeTransaction(async () => {
+        const ids = reader._internalReader?._state?.selectedAnnotationIDs;
+        if (!this._annotationRangeCurrent(state, edit) || state._orderedVisual !== ordered
+            || edit.view._readOnly || reader._internalReader._state?.readOnly
+            || (ids?.length && (ids.length !== 1 || ids[0] !== item.key))
+            || position.nextPageRects || position.pageIndex !== edit.pageIndex
+            || item.deleted || item.annotationIsExternal || item.isEditable?.() === false
+            || Zotero.Items.get(item.id) !== item || item.parentID !== reader.itemID
+            || this._annotationRangeSnapshot(item) !== edit.snapshot) {
+          throw new Error('Stale or read-only annotation');
+        }
+        const changes = { annotationPosition: JSON.stringify(position),
+          annotationText: text, annotationSortIndex: sortIndex };
+        const previous = Object.entries(changes).map(([key, value]) => [key, item[key], value]);
+        try {
+          Object.assign(item, changes);
+          await item.save();
+        } catch (error) {
+          // A database rollback may leave the cached item holding the attempted values.
+          for (const [key, before, attempted] of previous) {
+            if (item[key] === attempted) item[key] = before;
+          }
+          throw error;
+        }
+      });
+      if (state.annotationRangeEdit === edit) {
+        this._setMode(state, 'normal');
+        this._showStatus(state, zh ? '已更新标注范围' : 'Annotation range updated');
+      }
+      await this._refreshAnnotationType(reader, item);
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] Cannot save annotation range: ' + e);
+      if (state.annotationRangeEdit === edit) {
+        this._setMode(state, 'normal');
+        this._showStatus(state, zh ? '未保存，请重新选择标注' : 'Not saved. Reselect annotation.');
+      }
+    } finally {
+      edit.saving = false;
+    }
+  },
+
+  /** Shared text, PDF rectangles and ordering for new and edited annotations. */
+  async _annotationSelectionData(state, pdfWin, view = null) {
     const sel = pdfWin.getSelection?.();
     const ordered = this._orderedReaderVisual(state, pdfWin);
     const doc = pdfWin.document;
@@ -5440,9 +5616,6 @@ Object.assign(ZoteroVim, {
     try {
       const pdfViewer = pdfWin.PDFViewerApplication?.pdfViewer;
       if (!pdfViewer) { this._showStatus(state, '✗ no pdfViewer'); return; }
-      const attachment = Zotero.Items.get(reader.itemID);
-      if (!attachment) { this._showStatus(state, '✗ no attachment'); return; }
-
       const runs = ordered?.runs || Array.from({ length: sel.rangeCount },
         (_, i) => ({ range: sel.getRangeAt(i) }));
       const groups = new Map();
@@ -5544,21 +5717,29 @@ Object.assign(ZoteroVim, {
         position.nextPageRects = nextPdfRects;
       }
 
-      // sortIndex: Zotero's exact format is PPPPP|OOOOOO|TTTTT
-      //   PPPPP  — 0-based page index, 5 digits
-      //   OOOOOO — character offset within page chars array, 6 digits
-      //            (we lack that data from the DOM, so use 000000)
-      //   TTTTT  — floor(pageHeight - rect_top) in PDF user units, 5 digits
-      //            rect_top = firstPdfRects[0][3] (top edge in PDF coords)
-      const pdfPageH0 = (() => {
-        const pv = pdfViewer._pages?.[firstGroup.pageIndex] ?? pdfViewer.getPageView?.(firstGroup.pageIndex);
-        return pv?.viewport ? pv.viewport.height / pv.viewport.scale : 0;
-      })();
-      const top = Math.min(99999, Math.max(0, Math.floor(pdfPageH0 - firstPdfRects[0][3])));
-      const sortIndex =
-        String(firstGroup.pageIndex).padStart(5, '0') + '|' +
-        '000000' + '|' +
-        String(top).padStart(5, '0');
+      // Match the reader's nearest-character offset when its page data is available.
+      const index = firstGroup.pageIndex;
+      const nativePage = view?._pdfPages?.[index];
+      const vp = (pdfViewer._pages?.[index] ?? pdfViewer.getPageView?.(index))?.viewport;
+      const box = nativePage?.viewBox;
+      const height = box ? box[3] - box[1] : vp ? vp.height / vp.scale : 0;
+      const rect = nativePage ? firstPdfRects.reduce((a, b) => a[3] >= b[3] ? a : b)
+        : firstPdfRects[0];
+      let offset = 0;
+      let distance = Infinity;
+      const chars = nativePage?.chars;
+      for (let i = 0; i < (chars?.length || 0); i++) {
+        const r = chars[i].rect;
+        if (!r) continue;
+        const dx = Math.max(0, r[0] - rect[2], rect[0] - r[2]);
+        const dy = Math.max(0, r[1] - rect[3], rect[1] - r[3]);
+        const d = dx * dx + dy * dy;
+        if (d < distance) { offset = i; distance = d; }
+        if (!d) break;
+      }
+      const top = Math.min(99999, Math.max(0, Math.floor(height - rect[3])));
+      const sortIndex = String(index).padStart(5, '0') + '|'
+        + String(Math.min(999999, offset)).padStart(6, '0') + '|' + String(top).padStart(5, '0');
 
       // pageLabel: use PDF.js's own label array (handles roman numerals, etc.)
       // or fall back to 1-based page number.
@@ -5569,6 +5750,30 @@ Object.assign(ZoteroVim, {
         } catch (_) { return String(firstGroup.pageIndex + 1); }
       })();
 
+      if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;
+      return { text, position, sortIndex, pageLabel, ordered };
+    } catch (e) {
+      Zotero.debug('[ZoteroVim] _annotationSelectionData error: ' + e);
+      this._showStatus(state, this._isZhLocale() ? '无法定位选区' : 'Cannot locate selection');
+    }
+  },
+
+  /**
+   * Compute PDF-coordinate rects from the current DOM selection and create
+   * a Zotero annotation item directly via the Items API.
+   *
+   * This bypasses renderTextSelectionPopup entirely — useful when the
+   * selection was built programmatically and that event didn't fire.
+   */
+  async _createAnnotationFromSelection(reader, state, pdfWin, type, color, opts = null) {
+    Zotero.debug('[ZoteroVim] _createAnnotation: start type=' + type + ' color=' + color);
+    try {
+      const attachment = Zotero.Items.get(reader.itemID);
+      if (!attachment) { this._showStatus(state, '✗ no attachment'); return; }
+
+      const data = await this._annotationSelectionData(state, pdfWin);
+      if (!data) return;
+      const { text, position, sortIndex, pageLabel, ordered } = data;
       if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;
       const annotItem = new Zotero.Item('annotation');
       annotItem.libraryID            = attachment.libraryID;
@@ -5582,17 +5787,6 @@ Object.assign(ZoteroVim, {
       annotItem.annotationPageLabel  = pageLabel;
       annotItem.annotationPosition   = JSON.stringify(position);
 
-      Zotero.debug('[ZoteroVim] _createAnnotationFromSelection:'
-        + ' pageIndex=' + firstGroup.pageIndex
-        + ' pdfPageH0=' + pdfPageH0
-        + ' rect[3]=' + (firstPdfRects[0]?.[3])
-        + ' top=' + top
-        + ' sortIndex=' + sortIndex
-        + ' pageLabel=' + pageLabel
-        + ' item.annotationSortIndex=' + JSON.stringify(annotItem.annotationSortIndex)
-        + ' item.annotationPageLabel=' + JSON.stringify(annotItem.annotationPageLabel));
-
-      Zotero.debug('[ZoteroVim] _createAnnotation: pos=' + annotItem.annotationPosition);
       try {
         await annotItem.saveTx();
       } catch (saveErr) {
@@ -5603,7 +5797,7 @@ Object.assign(ZoteroVim, {
       }
 
       Zotero.debug('[ZoteroVim] Created ' + type + ' id=' + annotItem.id +
-                   ' pages=' + pageGroups.map(g => g.pageIndex + 1).join('+'));
+                   ' page=' + (position.pageIndex + 1));
 
       state.lastAnnotationKey = annotItem.key;
       if (ordered && this._orderedReaderVisual(state, pdfWin) !== ordered) return;

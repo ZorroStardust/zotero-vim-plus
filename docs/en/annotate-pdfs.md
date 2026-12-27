@@ -21,6 +21,18 @@ Use `zx` to choose a position before pressing `Enter` to type. Use `zn` for a st
 
 Select an existing note, text box or area with `f`, then press `ze` to adjust it. New text boxes are checked for overflow after rendering. If text remains clipped, preview the height correction with `ze` and save with `Enter`. Use Zotero’s native controls for rotated text boxes.
 
+## Edit a highlight or underline
+
+In the original PDF, use `f` to select a single highlight or underline and press `ze`.
+Visual mode restores the selected text. Use `h` / `l` for characters, `j` / `k` for lines,
+`w` / `b` for words and `o` to switch ends. During range editing, `e` also moves forward
+by word. Press `Enter` to update the same annotation or `Esc` to cancel. Its colour,
+comments, tags and links are preserved.
+
+Keep the selection on its original page. Read-only, external and multi-page annotations
+cannot be edited this way. If the PDF text layer does not match the saved highlight,
+the plugin leaves it unchanged.
+
 ## Make a highlight
 
 1. Press `v` to enter Visual mode. Letter hints appear at visible sentence starts.

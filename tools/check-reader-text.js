@@ -940,6 +940,136 @@ async function checkPdfAnnotationSelection() {
   }
 }
 
+async function checkAnnotationRangeEdit() {
+  const f = pdfTextFixture();
+  const page = f.addPage(17, 32, f.double);
+  const [other] = f.addPage(17, 810, [['中文测试', 40, 80, 30], ['中文测试', 40, 80, 50]]);
+  const { pdfWin } = f;
+  const app = pdfWin.PDFViewerApplication;
+  app.pdfDocument = {};
+  const viewport = app.pdfViewer.getPageView().viewport;
+  viewport.convertToViewportRectangle = ([l, b, r, t]) => [l, 760 - b, r, 760 - t];
+  app.pdfViewer.getPageView = () => ({ viewport });
+  const view = { _iframeWindow: pdfWin, _pdfPages: [{
+    viewBox: [0, 0, 620, 760], chars: [{ rect: [0, 0, 4, 10] }, { rect: [40, 690, 50, 700] }],
+  }] };
+  const native = { selectedAnnotationIDs: ['MARK'] };
+  const reader = { itemID: 11, _internalReader: { _primaryView: view, _state: native },
+    _iframeWindow: {}, setAnnotations: async () => {} };
+  let saves = 0;
+  const mark = { id: 12, parentID: 11, key: 'MARK', annotationType: 'highlight',
+    annotationColor: '#123456', annotationComment: 'keep', tags: ['test'],
+    annotationText: 'Left one Left two', save: async () => { saves++; },
+    annotationPosition: JSON.stringify({ pageIndex: 0,
+      rects: [[40, 690, 295, 700], [40, 676, 295, 686]] }) };
+  const state = { mode: 'normal', reader, pdfWin, activePdfWin: pdfWin, keyBuffer: '' };
+  const { Items, DB } = context.Zotero;
+  context.Zotero.Items = { get: id => id === 12 ? mark : { getAnnotations: () => [mark] } };
+  context.Zotero.DB = { executeTransaction: async fn => fn() };
+  const start = () => z._executeAction('adjustAnnotation', reader, state, pdfWin);
+  const key = value => z._onKeyDown({ key: value, preventDefault() {},
+    stopImmediatePropagation() {} }, reader, state, pdfWin);
+  try {
+    start();
+    assert.equal(state.mode, 'visual');
+    assert.equal(z._readerSelectedText(state, pdfWin), 'Left one\nLeft two');
+    assert(z._readerConsumesKey(state, 'enter', pdfWin));
+    key('o');
+    key('l');
+    assert.equal(z._readerSelectedText(state, pdfWin), 'eft one\nLeft two');
+    key('Escape');
+    assert.equal(state.mode, 'normal');
+    assert.equal(saves, 0);
+    start();
+    key('h');
+    await key('Enter');
+    assert.equal(saves, 1);
+    assert.equal(mark.annotationText, 'Left one Left tw');
+    assert.equal(mark.annotationSortIndex, '00000|000001|00060');
+    assert.equal(mark.annotationComment, 'keep');
+    assert.equal(mark.annotationColor, '#123456');
+    assert.deepEqual(mark.tags, ['test']);
+    assert.equal(mark.key, 'MARK');
+    assert.equal(JSON.parse(mark.annotationPosition).rects.length, 2);
+    assert.equal(state.mode, 'normal');
+
+    start();
+    assert(state.annotationRangeEdit);
+    await key('Enter');
+    assert.equal(saves, 1, 'unchanged range must keep native geometry');
+    start();
+    key('2'); key('h');
+    assert.equal(z._readerSelectedText(state, pdfWin), 'Left one\nLeft ');
+    key('Escape');
+    start();
+    z._applyReaderVisualSelection(state, pdfWin, { node: page[1], offset: 0 },
+      { node: other, offset: 1 });
+    await key('Enter');
+    assert.equal(saves, 1);
+    key('Escape');
+
+    mark.annotationType = 'underline';
+    mark.annotationText = '中文';
+    mark.annotationPosition = JSON.stringify({ pageIndex: 1, rects: [[40, 700, 60, 710]] });
+    start();
+    assert.equal(state._orderedVisual.anchor.node.domIndex, other.domIndex + 1);
+    key('l');
+    await key('Enter');
+    assert.equal(mark.annotationText, '中文测');
+    assert.equal(mark.annotationType, 'underline');
+    assert.equal(saves, 2);
+    start();
+    key('l');
+    mark.annotationText = 'changed elsewhere';
+    await key('Enter');
+    assert.equal(mark.annotationText, 'changed elsewhere');
+    assert.equal(saves, 2);
+    start();
+    assert.equal(state.mode, 'normal', 'reject text mismatch');
+    mark.annotationText = '中文测';
+    start();
+    key('l');
+    native.readOnly = true;
+    await key('Enter');
+    assert.equal(saves, 2);
+    start();
+    assert.equal(state.mode, 'normal');
+    native.readOnly = false;
+    mark.annotationIsExternal = true;
+    start();
+    assert.equal(state.mode, 'normal');
+    mark.annotationIsExternal = false;
+    start();
+    key('h');
+    mark.deleted = true;
+    await key('Enter');
+    assert.equal(saves, 2);
+    mark.deleted = false;
+    const save = mark.save;
+    const original = JSON.stringify(mark);
+    mark.save = async () => { throw Error('simulated write failure'); };
+    start();
+    key('h');
+    await key('Enter');
+    assert.equal(state.mode, 'normal');
+    assert.equal(JSON.stringify(mark), original);
+    mark.save = save;
+    start();
+    assert(state.annotationRangeEdit);
+    app.pdfDocument = {};
+    await key('Enter');
+    assert.equal(state.mode, 'normal');
+    assert.equal(saves, 2);
+    mark.annotationPosition = JSON.stringify({ ...JSON.parse(mark.annotationPosition),
+      nextPageRects: [[0, 1, 2, 3]] });
+    start();
+    assert.equal(state.mode, 'normal');
+  } finally {
+    context.Zotero.Items = Items;
+    context.Zotero.DB = DB;
+  }
+}
+
 async function checkAnnotationStyleSelection() {
   const watermark = { key: 'OLD', annotationType: 'highlight' };
   const mark = { key: 'MARK', annotationType: 'highlight', annotationColor: z.COLORS.yellow,
@@ -1073,6 +1203,9 @@ async function checkAnnotationTypeRepaint() {
 checkPdfAnnotationSelection().then(async () => {
   pass++;
   console.log('  ok  Copy and PDF annotations use the projected ranges and their actual pages');
+  await checkAnnotationRangeEdit();
+  pass++;
+  console.log('  ok  ze restores, adjusts and safely commits single-page text annotations');
   await checkAnnotationStyleSelection();
   pass++;
   console.log('  ok  Annotation styles update a single editable native selection in place');

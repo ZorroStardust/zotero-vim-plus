@@ -781,6 +781,7 @@ var ZoteroVim = {
       countBuffer: '',      // digit prefix typed before a command (e.g. "10" in "10G")
       keyTimeout: null,
       selectionParams: null,
+      annotationRangeEdit: null,
       indicatorEl: null,
       hintMode: false,
       hintStage: null,      // 'coarse' (sentence starts) → 'fine' (word starts)
@@ -923,6 +924,7 @@ var ZoteroVim = {
     }
 
     state.cleanup = () => {
+      state.annotationRangeEdit = null;
       this._clearReflowJumpCue?.(state);
       this._clearReaderThemePicker(state);
       this._closeShortcutHelp?.(state, false);
@@ -1141,6 +1143,9 @@ var ZoteroVim = {
     this._syncShortcutHelp?.(state);
     this._syncReaderThemePicker(state);
     this._syncSpacekeysContext(state);
+    if (state.annotationRangeEdit && !this._annotationRangeCurrent(state, state.annotationRangeEdit)) {
+      this._setMode(state, 'normal');
+    }
     if (state._placement && !this._placementCurrent(state._placement)) this._closePlacement(state);
     if (state._readerFlash && !this._readerFlashCurrent(state)) {
       this._closeReaderFlash(state, false);
@@ -1223,6 +1228,7 @@ var ZoteroVim = {
           }
         },
         pointerdown: event => {
+          if (state.annotationRangeEdit) this._setMode(state, 'normal');
           if (state._placement && !state._placement.panel.contains(event.target)) {
             this._closePlacement(state);
           }
@@ -1580,7 +1586,8 @@ var ZoteroVim = {
         if (!['placeNote', 'placeText', 'composeText', 'placeArea', 'adjustAnnotation']
           .includes(action)) continue;
         if (action === 'adjustAnnotation'
-            && !['note', 'text', 'image'].includes(annotation?.annotationType)) continue;
+            && !['note', 'text', 'image', 'highlight', 'underline']
+              .includes(annotation?.annotationType)) continue;
       } else if (palette && modePrefix === 'normal:') {
         if (action === 'recolorBlack' && !textAnnotation) continue;
         if (textAnnotation && (style.type === 'underline' || !/^[a-z]$/.test(rest))) continue;
@@ -1941,7 +1948,11 @@ var ZoteroVim = {
       this._closeReaderFlash?.(state, false);
       this._closeReaderLinkHints?.(state);
     }
-    if (mode !== 'visual') this._clearOrderedReaderVisual?.(state);
+    if (mode !== 'visual') {
+      if (state.annotationRangeEdit) state.countBuffer = '';
+      state.annotationRangeEdit = null;
+      this._clearOrderedReaderVisual?.(state);
+    }
     if (state._outlinePicker && mode !== state.mode) {
       this._closeReaderOutlinePicker(state, false);
     }
@@ -1988,6 +1999,10 @@ var ZoteroVim = {
     const unit = count === 1 && this._uiLanguage() === 'en' ? 'char'
       : this._uiText('zv.ui.characters', zh ? '字符' : 'chars');
     const length = count + ' ' + unit;
+    if (state.annotationRangeEdit) {
+      return length + ' · ' + this._uiText('zv.ui.editRange',
+        zh ? '编辑范围 · Enter 保存 · Esc 取消' : 'Edit range · Enter save · Esc cancel');
+    }
     if (!count || buffer) return length;
 
     const bindings = this.getBindings();
@@ -2262,6 +2277,13 @@ var ZoteroVim = {
     const help = this._shortcutHelpForWindow?.(reader?._window
       || reader?._iframe?.ownerDocument?.defaultView);
     if (help) { this._onShortcutHelpKeyDown(event, help); return; }
+    if (state.annotationRangeEdit && (pdfWin !== state.annotationRangeEdit.pdfWin
+        || !this._annotationRangeCurrent(state, state.annotationRangeEdit))) {
+      this._setMode(state, 'normal');
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (state._placement) {
       if (state._placement.pdfWin === pdfWin) return this._placementKey(event, state);
       this._closePlacement(state);
@@ -2428,6 +2450,28 @@ var ZoteroVim = {
     const outlineZoomKey = this._readerOutlineZoomKey(event, state, pdfWin);
     const keyStr = outlineZoomKey || this._keyString(event);
     if (!keyStr) return;
+
+    if (state.annotationRangeEdit) {
+      const edit = state.annotationRangeEdit;
+      const action = this.getBindings()['visual:' + keyStr]
+        || (keyStr === 'e' ? 'extendWordForward' : '');
+      const motion = action.startsWith('extend') || action === 'swapVisualEnds';
+      if (!motion && (event.ctrlKey || event.altKey || event.metaKey)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (edit.saving) return;
+      if (keyStr === 'enter' || keyStr === 'return') return this._saveAnnotationRange(state, edit);
+      if (keyStr === 'escape' || action === 'exitMode') return this._setMode(state, 'normal');
+      if (/^\d$/.test(keyStr) && (keyStr !== '0' || state.countBuffer)) {
+        state.countBuffer = (state.countBuffer || '') + keyStr;
+        this._updateIndicator(state);
+        return;
+      }
+      const count = Number(state.countBuffer) || 0;
+      state.countBuffer = '';
+      if (motion) return this._executeAction(action, reader, state, pdfWin, count);
+      return;
+    }
 
     if (keyStr === 'escape' && (state.keyBuffer?.startsWith(' ')
         || this._isReaderHintPrefix(state.mode + ':', state.keyBuffer))) {
@@ -2760,6 +2804,7 @@ var ZoteroVim = {
    */
   _readerConsumesKey(state, keyStr, pdfWin = null) {
     if (!keyStr) return false;
+    if (state.annotationRangeEdit && !/^(ctrl|alt)\+/.test(keyStr)) return true;
     if (this._shortcutHelpForWindow?.(state.reader?._window
         || state.reader?._iframe?.ownerDocument?.defaultView)) return true;
     if (keyStr === 'escape' && (state.keyBuffer?.startsWith(' ')
@@ -3142,11 +3187,17 @@ var ZoteroVim = {
           this._selectVisualTextObject(state, pdfWin, '{');
           break;
 
+        case 'adjustAnnotation': {
+          const item = this._selectedAnnotation(state, reader);
+          if (item && this._canConvertAnnotation(item)) {
+            return this._startAnnotationRangeEdit(state, reader, pdfWin, item);
+          }
+          return this._startPlacement(state, reader, pdfWin, action);
+        }
         case 'placeNote':
         case 'placeText':
         case 'composeText':
         case 'placeArea':
-        case 'adjustAnnotation':
           return this._startPlacement(state, reader, pdfWin, action);
         case 'addNote':
           return this._annotateSelection(state, reader, pdfWin, 'highlight',

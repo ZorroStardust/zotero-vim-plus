@@ -263,7 +263,8 @@ check('Normal z offers lowercase recolours for text annotations and pairs for ma
   f.pdfKey('Escape');
   selected = { key: 'MARKUP', annotationType: 'highlight' };
   f.pdfKey('z'); f.advance(200);
-  assert.deepEqual(keys(), base);
+  const markup = [base[0], 'e', ...base.slice(1)];
+  assert.deepEqual(keys(), markup);
   selected = { key: 'BOX', annotationType: 'text' };
   f.pdfKey('B');
   assert.equal(f.state._spacekeys, null);
@@ -275,7 +276,9 @@ check('Normal z offers lowercase recolours for text annotations and pairs for ma
   assert.match(text(f.state._spacekeys.el), /改色/);
   f.pdfKey('Escape');
   selected = { key: 'MARKUP', annotationType: 'underline' };
-  f.pdfKey('z'); f.pdfKey('y');
+  f.pdfKey('z'); f.advance(200);
+  assert.deepEqual(keys(), markup);
+  f.pdfKey('y');
   f.pdfKey('z'); f.pdfKey('Y');
   assert.deepEqual(f.actions, ['highlightYellow', 'underlineYellow']);
 

@@ -1228,7 +1228,11 @@ var ZoteroVim = {
           }
         },
         pointerdown: event => {
-          if (state.annotationRangeEdit) this._setMode(state, 'normal');
+          const flash = state._readerFlash;
+          if (state.annotationRangeEdit && !flash?.panel.contains(event.target)
+              && !flash?.badges.some(badge => badge.el.contains(event.target))) {
+            this._setMode(state, 'normal');
+          }
           if (state._placement && !state._placement.panel.contains(event.target)) {
             this._closePlacement(state);
           }
@@ -2460,7 +2464,11 @@ var ZoteroVim = {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (edit.saving) return;
-      if (keyStr === 'enter' || keyStr === 'return') return this._saveAnnotationRange(state, edit);
+      // Holding Enter after accepting a Flash match must not also commit the edit.
+      if (keyStr === 'enter' || keyStr === 'return') {
+        if (!event.repeat) return this._saveAnnotationRange(state, edit);
+        return;
+      }
       if (keyStr === 'escape' || action === 'exitMode') return this._setMode(state, 'normal');
       if (/^\d$/.test(keyStr) && (keyStr !== '0' || state.countBuffer)) {
         state.countBuffer = (state.countBuffer || '') + keyStr;
@@ -2469,7 +2477,9 @@ var ZoteroVim = {
       }
       const count = Number(state.countBuffer) || 0;
       state.countBuffer = '';
-      if (motion) return this._executeAction(action, reader, state, pdfWin, count);
+      if (motion || action === 'flashVisual') {
+        return this._executeAction(action, reader, state, pdfWin, count);
+      }
       return;
     }
 

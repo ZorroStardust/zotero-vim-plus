@@ -29,6 +29,10 @@ Visual mode restores the selected text. Use `h` / `l` for characters, `j` / `k` 
 by word. Press `Enter` to update the same annotation or `Esc` to cancel. Its colour,
 comments, tags and links are preserved.
 
+Press `Shift+V` to search visible text on the original page. Type a hint or press
+`Enter` to move the active end to a match. Press `Enter` again to save. During
+search, `Esc` restores the previous selection and keeps the range editor open.
+
 Keep the selection on its original page. Read-only, external and multi-page annotations
 cannot be edited this way. If the PDF text layer does not match the saved highlight,
 the plugin leaves it unchanged.

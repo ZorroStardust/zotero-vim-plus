@@ -974,6 +974,34 @@ async function checkAnnotationRangeEdit() {
     assert.equal(state.mode, 'visual');
     assert.equal(z._readerSelectedText(state, pdfWin), 'Left one\nLeft two');
     assert(z._readerConsumesKey(state, 'enter', pdfWin));
+    Object.assign(pdfWin, { innerWidth: 800, innerHeight: 1200,
+      getComputedStyle: () => ({ opacity: 1 }) });
+    Object.assign(f.doc, {
+      documentElement: { removeAttribute() {}, setAttribute() {} },
+      addEventListener() {}, removeEventListener() {}, getElementById: () => null,
+      createElement: () => ({ style: { setProperty() {} }, isConnected: true, value: '',
+        setAttribute() {}, addEventListener() {}, appendChild() {}, focus() {}, remove() {} }),
+    });
+    const edit = state.annotationRangeEdit;
+    key('V');
+    const ui = state._readerFlash;
+    assert(ui);
+    assert(!ui.index.text.includes('中文'), 'exclude visible text from adjacent pages');
+    key('Escape');
+    assert.equal(state.annotationRangeEdit, edit);
+    assert.equal(z._readerSelectedText(state, pdfWin), 'Left one\nLeft two');
+    key('V');
+    state._readerFlash.input.value = 'Left three';
+    z._renderReaderFlash(state, state._readerFlash);
+    assert.equal(state._readerFlash.badges.length, 1);
+    key('Enter');
+    assert.equal(state.annotationRangeEdit, edit);
+    assert.equal(z._readerSelectedText(state, pdfWin), 'Left one\nLeft two\nLeft three');
+    await z._onKeyDown({ key: 'Enter', repeat: true, preventDefault() {},
+      stopImmediatePropagation() {} }, reader, state, pdfWin);
+    assert.equal(saves, 0);
+    key('Escape');
+    start();
     key('o');
     key('l');
     assert.equal(z._readerSelectedText(state, pdfWin), 'eft one\nLeft two');

@@ -255,7 +255,7 @@ Object.assign(ZoteroVim, {
     const extending = mode === 'visual' && state.mode === 'visual';
     const ordered = extending ? this._orderedReaderVisual(state, pdfWin) : null;
     const endpoints = extending ? this._readerVisualEndpoints(state, pdfWin) : null;
-    const visualAnchor = endpoints?.wordAnchor
+    const visualAnchor = (!state.annotationRangeEdit && endpoints?.wordAnchor)
       || (endpoints && { start: endpoints.anchor, end: endpoints.anchor });
     const ui = { pdfWin, win, doc, view, mode, zh, panel, input, status, readingMode,
       tabID: win?.Zotero_Tabs?.selectedID, visualAnchor, ordered,
@@ -328,7 +328,9 @@ Object.assign(ZoteroVim, {
       const items = ui.readingMode
         ? this._reflowFlashItems(pdfWin)
         : this._readingOrderKeys(doc, state).items;
-      ui.index = this._buildFlashIndex(items.filter(item => this._flashRectVisible(item.rect, viewport)));
+      const edit = state.annotationRangeEdit;
+      ui.index = this._buildFlashIndex(items.filter(item =>
+        (!edit || item.pageIdx === edit.pageIndex) && this._flashRectVisible(item.rect, viewport)));
     }
     const limit = 48;
     const targets = [];

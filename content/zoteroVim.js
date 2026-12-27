@@ -2133,8 +2133,10 @@ var ZoteroVim = {
     hold.container = this._getScrollContainer(pdfWin);
     if (!sameVector) hold.carry = 0;
 
-    // Immediate response on keydown so short taps still feel consistent.
-    this._smoothHoldScrollBy(hold, pdfWin, hold.direction * (startSpeed / 120));
+    // A tap can end before the first frame, discarding any fractional carry.
+    const kick = hold.direction * (startSpeed / 120);
+    this._scrollContainerBy(hold.container, hold.axis === 'x' ? kick : 0,
+      hold.axis === 'y' ? kick : 0);
 
     if (hold.rafId) return;
 

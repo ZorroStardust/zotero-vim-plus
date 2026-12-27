@@ -40,6 +40,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'tools/check-reader-placement.js',
             'tools/check-reader-focus.js',
             'tools/check-reader-history.js', 'tools/check-reader-reading-mode.js',
+            'tools/check-reader-scroll.js',
             'tools/check-plugin-manifest.js',
             'tools/check-reader-layout.js',
             'tools/check-reader-text.js',

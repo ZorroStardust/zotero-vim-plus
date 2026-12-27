@@ -477,11 +477,10 @@ function _zvInit() {
     const modesStatus = document.getElementById("zv-modes-status");
     const notesStatus = document.getElementById("zv-notes-status");
 
-    const method = _zvGet("navigation.defaultMethod", "hints") === "flash" ? "flash" : "hints";
+    _zvSyncNavigation();
     for (const value of ["hints", "flash"]) {
       const radio = document.getElementById("zv-nav-" + value);
       if (!radio) continue;
-      radio.checked = method === value;
       radio.addEventListener("change", () => {
         if (radio.checked) _zvChangeNavigation("navigation.defaultMethod", value, modesStatus);
       });
@@ -1027,20 +1026,41 @@ function _zvBindingOverrides(bindings) {
   return overrides;
 }
 
+/** Show the effective keys, including overrides, alongside the selected preset. */
+function _zvSyncNavigation(bindings = _zvLoadBindings()) {
+  const method = _zvGet("navigation.defaultMethod", "hints") === "flash" ? "flash" : "hints";
+  const actions = {
+    hints: ["enterVisual", "enterCursor"],
+    flash: ["flashVisual", "flashCursor"],
+  };
+  for (const [value, names] of Object.entries(actions)) {
+    const radio = document.getElementById("zv-nav-" + value);
+    if (radio) radio.checked = value === method;
+    const keys = document.getElementById("zv-nav-" + value + "-keys");
+    if (keys) {
+      keys.textContent = ["v", "c", "V", "C"]
+        .filter(key => names.includes(bindings["normal:" + key]))
+        .map(key => key === key.toUpperCase() ? "⇧" + key : key).join(" / ");
+    }
+  }
+}
+
 function _zvChangeNavigation(key, value, status) {
   const lang = ZV_I18N_CURRENT_LANG();
   if (!_zvSet(key, value)) {
+    _zvSyncNavigation();
     if (status) status.textContent = ZV_I18N_STR("zv.bindings.error.save", lang);
     return;
   }
   _zvFlashStatus(status, ZV_I18N_STR("zv.status.saved", lang), "#5FB236");
+  const live = _zvLoadBindings();
+  _zvSyncNavigation(live);
   if (!_zvTableDefaults) return;
   const draft = _zvHasBindingDraft();
   const bindings = draft && _zvReadTable();
   // Leave incomplete rows in place. Apply will rebase them after validation.
   if (draft && !bindings) return;
   const overrides = draft ? _zvBindingOverrides(bindings) : null;
-  const live = _zvLoadBindings();
   _zvBindingBaseline = JSON.stringify(_zvBindingsToRows(live).map(({ mode, key, action }) =>
     JSON.stringify([mode, _zvKeyToDisplay(key), action])).sort());
   _zvRenderTable(draft ? _zvLoadBindings(overrides) : live, true);
@@ -1284,6 +1304,7 @@ function _zvSaveBindings() {
   const saved = _zvSet("bindings", Object.keys(overrides).length ? JSON.stringify(overrides) : "");
   if (saved) {
     _zvResetPending = false;
+    _zvSyncNavigation();
     const defaults = _zvDefaults();
     if (defaults["normal:v"] !== _zvTableDefaults["normal:v"]
         || defaults["visual:/"] !== _zvTableDefaults["visual:/"]) {

@@ -83,7 +83,46 @@
     }
   </html:style>
 
-  <html:style id="zv-theme-card-style">
+  <!-- Shared by the native preferences pane and the floating settings form. -->
+  <html:style id="zv-settings-card-style">
+    #zv-nav-options {
+      display: grid; gap: 8px; margin-block: 5px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+    }
+    #zv-nav-options label {
+      display: flex; position: relative; min-width: 0; margin: 0;
+    }
+    /* Keep a full-size native radio target for keyboard navigation and f hints. */
+    #zv-nav-options input {
+      appearance: none; position: absolute; inset: 0; width: 100%; height: 100%;
+      opacity: 0; margin: 0; cursor: pointer; z-index: 1;
+    }
+    #zv-nav-options input + span {
+      display: flex; flex: 1; align-items: center; gap: 8px;
+      padding: 10px; border: 1px solid var(--zv-theme-border, GrayText); border-radius: 6px;
+      background: var(--zv-theme-control, ButtonFace); color: var(--zv-theme-text, ButtonText);
+    }
+    #zv-nav-options input + span::before {
+      content: ""; box-sizing: border-box; width: 18px; height: 18px; flex: none;
+      border-radius: 50%; border: 1px solid var(--zv-theme-muted, GrayText);
+      text-align: center; font: bold 14px/16px sans-serif;
+    }
+    #zv-nav-options input:hover + span { border-color: var(--zv-theme-accent, Highlight); }
+    #zv-nav-options input:checked + span {
+      background: var(--zv-theme-selected, ButtonFace); font-weight: bold;
+      border-color: var(--zv-theme-accent, Highlight);
+      box-shadow: inset 0 0 0 1px var(--zv-theme-accent, Highlight);
+    }
+    #zv-nav-options input:checked + span::before {
+      content: "✓"; color: var(--zv-theme-surface, HighlightText);
+      background: var(--zv-theme-accent, Highlight); border-color: transparent;
+    }
+    #zv-nav-options input:focus-visible + span {
+      outline: 2px solid var(--zv-theme-accent, Highlight); outline-offset: 2px;
+    }
+    #zv-nav-options small {
+      margin-inline-start: auto; font: 0.9em monospace; white-space: nowrap;
+    }
     #zv-theme-editor input[aria-invalid=true] {
       border-color: var(--zv-theme-danger, #ffb4ab);
     }
@@ -204,14 +243,22 @@
     </hbox>
     <html:fieldset style="margin: 10px 0 4px; padding: 6px 10px;">
       <html:legend data-i18n="zv.navigation.method">Normal mode text navigation</html:legend>
-      <html:label>
-        <html:input type="radio" name="zv-navigation" id="zv-nav-hints" value="hints" />
-        <html:span data-i18n="zv.navigation.hints">Letter hints</html:span>
-      </html:label>
-      <html:label style="margin-left: 16px;">
-        <html:input type="radio" name="zv-navigation" id="zv-nav-flash" value="flash" />
-        <html:span data-i18n="zv.navigation.flash">Flash search</html:span>
-      </html:label>
+      <html:div id="zv-nav-options">
+        <html:label>
+          <html:input type="radio" name="zv-navigation" id="zv-nav-hints" value="hints" />
+          <html:span>
+            <html:span data-i18n="zv.navigation.hints">Letter hints</html:span>
+            <html:small id="zv-nav-hints-keys" />
+          </html:span>
+        </html:label>
+        <html:label>
+          <html:input type="radio" name="zv-navigation" id="zv-nav-flash" value="flash" />
+          <html:span>
+            <html:span data-i18n="zv.navigation.flash">Flash search</html:span>
+            <html:small id="zv-nav-flash-keys" />
+          </html:span>
+        </html:label>
+      </html:div>
       <html:p data-i18n="zv.navigation.help" style="margin: 5px 0;">
         v / c use the selected method. Shift+V / Shift+C use the other method.
       </html:p>

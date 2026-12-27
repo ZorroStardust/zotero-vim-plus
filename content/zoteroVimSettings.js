@@ -170,7 +170,7 @@ Object.assign(ZoteroVim, {
     const { list, h } = ui;
     list.textContent = '';
     const previewStyle = Array.from(template.documentElement.children)
-      .find(node => node.getAttribute('id') === 'zv-theme-card-style');
+      .find(node => node.getAttribute('id') === 'zv-settings-card-style');
     list.appendChild(this._renderSettingsControl(previewStyle, h));
     ui.pages = [
       ['general', 'General', '常规'],

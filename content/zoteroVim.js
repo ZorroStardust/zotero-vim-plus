@@ -470,10 +470,15 @@ var ZoteroVim = {
 
   /** Drop stored overrides that exactly match defaults replaced in newer releases. */
   _migrateReaderBindings() {
+    const navigation = {
+      'normal:v': 'enterVisual', 'normal:V': 'flashVisual',
+      'normal:c': 'enterCursor', 'normal:C': 'flashCursor',
+    };
     const migrations = [
       { 'normal:[': 'prevAnnotation', 'normal:]': 'nextAnnotation' },
       { 'normal:zy': 'recolorYellow', 'normal:zr': 'recolorRed',
         'normal:zg': 'recolorGreen', 'normal:zb': 'recolorBlue', 'normal:zp': 'recolorPurple' },
+      navigation,
     ];
     const revision = this.getPref('readerBindings.revision', 0);
     if (revision >= migrations.length) return;
@@ -482,6 +487,12 @@ var ZoteroVim = {
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         let changed = false;
         for (const defaults of migrations.slice(revision)) {
+          // Old panes saved every key, including unchanged defaults. The override
+          // editor never writes unchanged non-navigation keys. Use that distinction
+          // to avoid removing deliberate remaps made under the Flash preset.
+          if (defaults === navigation && !Object.keys(saved).some(key =>
+            !(key in navigation) && key !== 'visual:/' && key !== 'cursor:/'
+              && saved[key] === this.DEFAULT_BINDINGS[key])) continue;
           for (const [key, action] of Object.entries(defaults)) {
             if (saved[key] !== action) continue;
             delete saved[key];

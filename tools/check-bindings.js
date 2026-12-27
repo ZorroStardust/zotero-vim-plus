@@ -49,6 +49,7 @@ function element(tag) {
 const ids = Object.fromEntries([
   ['zv-bindings-body', 'tbody'], ['zv-bindings-status', 'div'], ['zv-cursor-enabled', 'checkbox'],
   ['zv-scroll-step', 'input'], ['zv-language', 'select'], ['zv-save', 'button'],
+  ['zv-nav-hints-keys', 'small'], ['zv-nav-flash-keys', 'small'],
   ['zv-nav-hints', 'input'], ['zv-nav-flash', 'input'], ['zv-slash-flash', 'checkbox'],
   ['zv-save-status', 'span'], ['zv-reset-bindings', 'button'],
 ].map(([id, tag]) => [id, element(tag)]));
@@ -101,6 +102,10 @@ check('navigation presets affect Normal only and slash is an independent alias',
       const b = z.getBindings();
       assert.deepEqual(plain(context._zvReadTable()), plain(b));
       const flip = method === 'flash';
+      assert.equal(ids['zv-nav-flash'].checked, flip);
+      assert.equal(ids['zv-nav-hints'].checked, !flip);
+      assert.equal(ids['zv-nav-flash-keys'].textContent, flip ? 'v / c' : '⇧V / ⇧C');
+      assert.equal(ids['zv-nav-hints-keys'].textContent, flip ? '⇧V / ⇧C' : 'v / c');
       assert.equal(b['normal:v'], flip ? 'flashVisual' : 'enterVisual');
       assert.equal(b['normal:V'], flip ? 'enterVisual' : 'flashVisual');
       assert.equal(b['normal:c'], flip ? 'flashCursor' : 'enterCursor');
@@ -134,6 +139,8 @@ check('changing navigation preserves overrides, tombstones and uncommitted edits
   assert(find('normal', 'x'));
   assert.equal(z.getBindings()['normal:j'], 'scrollDown');
   assert.equal(z.getBindings()['normal:v'], 'flashVisual');
+  assert.equal(ids['zv-nav-flash-keys'].textContent, 'v / ⇧V');
+  assert.equal(ids['zv-nav-hints-keys'].textContent, 'c');
   assert.equal(z.getBindings()['visual:/'], undefined);
   assert.equal(z.getBindings()['cursor:/'], 'cursorDown');
   assert(context._zvSaveBindings());

@@ -313,6 +313,47 @@ check('reader hint prefixes switch in place once the popup is visible', () => {
   assert.equal(f.state._spacekeys.el, null);
 });
 
+check('Flash swaps both key pairs after upgrading a full legacy key table', () => {
+  const f = fixture();
+  f.prefs['readerBindings.revision'] = 2;
+  f.prefs['navigation.defaultMethod'] = 'flash';
+  // Old versions stored the whole table, even before V, c and C existed.
+  f.prefs.bindings = JSON.stringify({
+    'normal:j': 'scrollDown', 'normal:k': 'scrollUp', 'normal:v': 'enterVisual',
+    'normal:x': 'nextPage', 'visual:/': null,
+  });
+  f.z._migrateReaderBindings();
+  for (const key of ['v', 'V', 'c', 'C']) f.pdfKey(key);
+  assert.deepEqual(f.actions, ['flashVisual', 'enterVisual', 'flashCursor', 'enterCursor']);
+  assert.equal(f.z.getBindings()['normal:x'], 'nextPage');
+  assert(!f.z.getBindings()['visual:/']);
+  f.prefs['navigation.defaultMethod'] = 'hints';
+  f.actions.length = 0;
+  for (const key of ['v', 'V', 'c', 'C']) f.pdfKey(key);
+  assert.deepEqual(f.actions, ['enterVisual', 'flashVisual', 'enterCursor', 'flashCursor']);
+});
+
+check('navigation migration respects custom actions, explicit unbindings and later remaps', () => {
+  const f = fixture();
+  f.prefs['readerBindings.revision'] = 2;
+  f.prefs['navigation.defaultMethod'] = 'flash';
+  f.prefs.bindings = JSON.stringify({
+    'normal:j': 'scrollDown', 'normal:v': 'nextPage', 'normal:V': null,
+    'normal:c': 'enterCursor', 'normal:C': 'flashCursor',
+  });
+  f.z._migrateReaderBindings();
+  assert.deepEqual(JSON.parse(f.prefs.bindings), {
+    'normal:j': 'scrollDown', 'normal:v': 'nextPage', 'normal:V': null,
+  });
+  f.prefs.bindings = JSON.stringify({ 'normal:j': 'scrollDown', 'normal:v': 'enterVisual' });
+  f.z._migrateReaderBindings();
+  assert.equal(f.z.getBindings()['normal:v'], 'enterVisual');
+  const sparse = fixture();
+  sparse.prefs.bindings = JSON.stringify({ 'normal:v': 'enterVisual' });
+  sparse.z._migrateReaderBindings();
+  assert.equal(JSON.parse(sparse.prefs.bindings)['normal:v'], 'enterVisual');
+});
+
 check('legacy bracket bindings wait for a suffix and expire without jumping', () => {
   const f = fixture();
   f.prefs.bindings = JSON.stringify({

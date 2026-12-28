@@ -417,6 +417,8 @@ check('abandoning a Space chord starts smooth scrolling on the first keydown', (
           baseline.pdfKey(key);
           const f = fixture(true);
           f.prefs['scroll.mode'] = mode;
+          // Exercise a deliberately unbound leader key now that Space j opens history.
+          f.prefs.bindings = JSON.stringify({ 'normal: j': null });
           for (const part of prefix) f.pdfKey(part);
           f.advance(delay);
           const event = f.pdfKey(key);
@@ -451,12 +453,17 @@ check('scroll fallback preserves custom Space j chords, remaps and step mode', (
     assert.equal(f.moves.length, 0);
     assert.equal(f.state.smoothHold.active, false);
   }
+  const history = fixture(true);
+  history.pdfKey(' '); history.pdfKey('j');
+  assert.deepEqual(history.actions, ['readerJumpPicker']);
+  assert.equal(history.moves.length, 0);
   const remap = fixture(true);
-  remap.prefs.bindings = JSON.stringify({ 'normal:j': 'mainNotesLayout' });
+  remap.prefs.bindings = JSON.stringify({ 'normal:j': 'mainNotesLayout', 'normal: j': null });
   remap.pdfKey(' '); remap.pdfKey('j');
   assert.deepEqual(remap.actions, ['mainNotesLayout']);
   assert.equal(remap.moves.length, 0);
   const step = fixture();
+  step.prefs.bindings = JSON.stringify({ 'normal: j': null });
   step.pdfKey(' '); step.pdfKey('j');
   assert.deepEqual(step.actions, ['scrollDown']);
   assert.equal(step.state.smoothHold.active, false);

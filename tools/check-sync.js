@@ -164,7 +164,7 @@ for (const action of new Set(Object.values(zoteroVimBindings))) {
 }
 
 // 3. Binding modes must stay within the modes the Preferences panel can edit.
-const supportedModes = new Set(['normal', 'visual', 'cursor', 'insert', 'main']);
+const supportedModes = new Set(['normal', 'visual', 'cursor', 'insert', 'pin', 'main']);
 for (const key of Object.keys(zoteroVimBindings)) {
   const mode = key.slice(0, key.indexOf(':'));
   if (!supportedModes.has(mode)) {

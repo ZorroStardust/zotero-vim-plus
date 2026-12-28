@@ -134,6 +134,35 @@ function check(title, run) {
   console.log('  ok  ' + title);
 }
 
+check('Space i r pins PDF coordinates on read-only pages without any annotation writes', () => {
+  const targets = [];
+  z._pinReaderTarget = (state, win, index, rect) => targets.push({ win, index, rect });
+  for (const visual of [false, true]) {
+    const f = fixture(visual);
+    f.native.readOnly = f.view._readOnly = true;
+    delete f.view._onAddAnnotation;
+    const open = () => { for (const key of ' ir') f.press(key); };
+    open();
+    assert(f.state._placement.pin);
+    f.press('Escape');
+    assert(!f.state._placement);
+    open();
+    if (!visual) {
+      f.press('Enter');
+      f.press('l');
+    }
+    f.press('Enter');
+    const target = targets.at(-1);
+    assert.equal(target.win, f.win);
+    assert.equal(target.index, 0);
+    assert.equal(target.rect[2] - target.rect[0], visual ? 376 : 34);
+    assert.equal(f.writes.length, 0);
+    assert.equal(f.state.mode, 'normal');
+  }
+  assert.equal(targets.length, 2);
+  delete z._pinReaderTarget;
+});
+
 check('zX measures the draft, skips text, drawings and annotations, writes once', () => {
   const f = fixture(true);
   const p = f.open('X');

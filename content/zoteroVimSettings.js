@@ -90,7 +90,7 @@ Object.assign(ZoteroVim, {
       #zotero-vim-settings-form tr[data-mode=visual] {
         background: var(--zv-theme-success-tint, transparent);
       }
-      #zotero-vim-settings-form :is(tr[data-mode=cursor], tr[data-mode=insert]) {
+      #zotero-vim-settings-form :is(tr[data-mode=cursor], tr[data-mode=insert], tr[data-mode=pin]) {
         background: var(--zv-theme-hint-tint, transparent);
       }
       #zotero-vim-settings-form tr[data-mode=main] {

@@ -64,6 +64,60 @@ var ZoteroVim = {
     'normal: zw':     'zoomFitWidth',
     'normal: z0':     'zoomReset',
     'normal: zg':     'readerPageGrid',
+    'normal:gv':      'restoreReaderVisual',
+    'normal: j':      'readerJumpPicker',
+    'normal: ip':     'pinReaderPage',
+    'normal: ir':     'pinReaderRegion',
+    'normal: it':     'toggleReaderPin',
+    'normal: ic':     'clearReaderPin',
+    'normal: i+':     'zoomReaderPinIn',
+    'normal: i-':     'zoomReaderPinOut',
+    'normal: if':     'focusReaderPin',
+    'normal: in':     'nextReaderPin',
+    'normal: ib':     'prevReaderPin',
+    'normal: iC':     'clearAllReaderPins',
+    'pin:h':          'scrollLeft',
+    'pin:j':          'scrollDown',
+    'pin:k':          'scrollUp',
+    'pin:l':          'scrollRight',
+    'pin:ctrl+d':     'halfPageDown',
+    'pin:ctrl+u':     'halfPageUp',
+    'pin:ctrl+f':     'fullPageDown',
+    'pin:ctrl+b':     'fullPageUp',
+    'pin:gg':         'pinTop',
+    'pin:G':          'pinBottom',
+    'pin:0':          'pinLeftEdge',
+    'pin:$':          'pinRightEdge',
+    'pin:+':          'zoomReaderPinIn',
+    'pin:=':          'zoomReaderPinIn',
+    'pin:-':          'zoomReaderPinOut',
+    'pin:z0':         'zoomReset',
+    'pin:zw':         'zoomFitWidth',
+    'pin:zp':         'zoomFitPage',
+    'pin:H':          'pinNarrow',
+    'pin:L':          'pinWiden',
+    'pin:K':          'pinShorten',
+    'pin:J':          'pinGrow',
+    'pin:f':          'pinMaximize',
+    'pin:m':          'pinCorner',
+    'pin:gt':         'nextReaderPin',
+    'pin:gT':         'prevReaderPin',
+    'pin:tab':        'nextReaderPin',
+    'pin:shift+tab':  'prevReaderPin',
+    'pin:x':          'clearReaderPin',
+    'pin:X':          'clearAllReaderPins',
+    'pin:enter':      'pinSource',
+    'pin:q':          'toggleReaderPin',
+    'pin:escape':     'exitMode',
+    'pin:1':          'pinSlot1',
+    'pin:2':          'pinSlot2',
+    'pin:3':          'pinSlot3',
+    'pin:4':          'pinSlot4',
+    'pin:5':          'pinSlot5',
+    'pin:6':          'pinSlot6',
+    'pin:7':          'pinSlot7',
+    'pin:8':          'pinSlot8',
+    'pin:9':          'pinSlot9',
     'normal:ctrl+o':  'navigateBack',
     'normal:ctrl+i':  'navigateForward',
     'normal:/':       'openSearch',
@@ -158,6 +212,7 @@ var ZoteroVim = {
     'normal: m':   'toggleMarksExplorer',
 
     // Visual mode — selection extension
+    'visual: ir':     'pinReaderRegion',
     'visual:j':       'extendDown',
     'visual:k':       'extendUp',
     'visual:h':       'extendLeft',
@@ -331,6 +386,7 @@ var ZoteroVim = {
       try { state.cleanup(); } catch (_) {}
     }
     this._readerState.clear();
+    this._pinGroups = new WeakMap();
     this._readerJumpLists = new WeakMap();
     this._readerStateByItemID.clear();
     this._injectedReaders.clear();
@@ -464,6 +520,13 @@ var ZoteroVim = {
         }
         if (typeof saved['main: r'] === 'string' && saved['main: r']) {
           delete bindings['main: rn'];
+        }
+        // Do not turn an existing custom key into a prefix, or shadow a longer chord.
+        for (const added of ['normal:gv', 'normal: j', 'normal: ip', 'normal: ir', 'normal: it',
+          'normal: if', 'normal: in', 'normal: ib', 'normal: iC',
+          'normal: ic', 'normal: i+', 'normal: i-', 'visual: ir']) {
+          if (Object.keys(saved).some(key => typeof saved[key] === 'string' && saved[key]
+              && (added.startsWith(key) || key.startsWith(added)))) delete bindings[added];
         }
         for (const [key, action] of Object.entries(saved)) {
           // A null override is an explicit unbinding, not a missing default.
@@ -967,6 +1030,7 @@ var ZoteroVim = {
         () => this._clearReflowJumpCue?.(state),
         () => this._clearReaderThemePicker(state),
         () => this._closeShortcutHelp?.(state, false),
+        () => this._clearReaderPin?.(state),
         () => this._closePlacement?.(state),
         () => this._closeReaderFlash?.(state, false),
         () => this._closeReaderLinkHints?.(state),
@@ -1179,7 +1243,8 @@ var ZoteroVim = {
     this._syncReaderThemePicker(state);
     this._syncSpacekeysContext(state);
     const picker = state._outlinePicker;
-    if (picker?.grid && !this._readerPageGridCurrent(picker)) {
+    this._syncReaderPin?.(state);
+    if ((picker?.grid || picker?.trail) && !this._readerPageGridCurrent(picker)) {
       this._closeReaderOutlinePicker(state, false);
     }
     if (state.annotationRangeEdit && !this._annotationRangeCurrent(state, state.annotationRangeEdit)) {
@@ -1646,9 +1711,9 @@ var ZoteroVim = {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push({ action, rest, style });
     }
-    const names = zh ? { f: '搜索', z: '缩放', b: '标签页和阅读分组', w: '窗口', y: '复制',
+    const names = zh ? { i: '固定阅读内容', f: '搜索', z: '缩放', b: '标签页和阅读分组', w: '窗口', y: '复制',
       s: '选择集', t: '标签', c: '分类', r: '阅读器' }
-      : { f: 'Search', z: 'Zoom', b: 'Tabs and reading groups', w: 'Windows', y: 'Copy',
+      : { i: 'Pin', f: 'Search', z: 'Zoom', b: 'Tabs and reading groups', w: 'Windows', y: 'Copy',
         s: 'Selection set', t: 'Tags', c: 'Collections', r: 'Reader' };
     const rows = Array.from(groups, ([key, entries]) => {
       const exact = entries.find(entry => entry.rest === key);
@@ -1745,7 +1810,7 @@ var ZoteroVim = {
 
   /** Update from either the generic key buffer or the note editor's leader buffer. */
   _updateSpacekeys(state, modePrefix, buffer = state.keyBuffer, source = 'keys') {
-    const leader = buffer?.startsWith(' ') && ['normal:', 'main:'].includes(modePrefix);
+    const leader = buffer?.startsWith(' ') && ['normal:', 'main:', 'visual:'].includes(modePrefix);
     if ((!leader && !this._isReaderHintPrefix(modePrefix, buffer))
         || !this.getPref('spacekeys.enabled', true)) {
       this._hideSpacekeys(state);
@@ -1991,6 +2056,9 @@ var ZoteroVim = {
 
   _setMode(state, mode) {
     this._hideSpacekeys(state);
+    if (state.mode === 'visual' && mode !== 'visual') {
+      this._rememberReaderVisual?.(state, state.activePdfWin || state.pdfWin);
+    }
     if (mode !== state.mode) {
       state._modeEpoch = (state._modeEpoch || 0) + 1;
       this._closePlacement?.(state);
@@ -2371,6 +2439,7 @@ var ZoteroVim = {
       this._closeReaderLinkHints?.(state);
       return;
     }
+    if (this._readerPinKey?.(state, pdfWin, event)) return;
     if (this._onReaderThemePickerKeyDown(event, state)) return;
     if (this._onReaderLinkHintKeyDown?.(event, state, pdfWin)) return;
 
@@ -2881,6 +2950,7 @@ var ZoteroVim = {
    */
   _readerConsumesKey(state, keyStr, pdfWin = null) {
     if (!keyStr) return false;
+    if (state._readerPin?.focused && (!pdfWin || pdfWin === state._readerPin.pdfWin)) return true;
     if (state.annotationRangeEdit && !/^(ctrl|alt)\+/.test(keyStr)) return true;
     if (this._shortcutHelpForWindow?.(state.reader?._window
         || state.reader?._iframe?.ownerDocument?.defaultView)) return true;
@@ -3385,6 +3455,25 @@ var ZoteroVim = {
 
     if (action === 'readerOutlinePick') {
       this._openReaderOutlinePicker(state, reader, pdfWin);
+      return true;
+    }
+
+    if (action === 'restoreReaderVisual') {
+      this._restoreReaderVisual(state, pdfWin);
+      return true;
+    }
+    if (action === 'readerJumpPicker') {
+      this._openReaderJumpPicker(state, reader, pdfWin);
+      return true;
+    }
+    if (action === 'pinReaderRegion') {
+      this._startPlacement(state, reader, pdfWin, action);
+      return true;
+    }
+    if (['pinReaderPage', 'toggleReaderPin', 'clearReaderPin', 'zoomReaderPinIn',
+      'zoomReaderPinOut', 'focusReaderPin', 'nextReaderPin', 'prevReaderPin',
+      'clearAllReaderPins'].includes(action)) {
+      this._readerPinCommand(state, pdfWin, action);
       return true;
     }
 

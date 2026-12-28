@@ -261,7 +261,8 @@ Object.assign(ZoteroVim, {
       list = { entries: [], index: -1, moving: false };
       this._readerJumpLists.set(win, list);
     }
-    if (list.moving || (!explicit && state._readerHistoryPending)) return list;
+    if (list.moving || state._outlinePicker?.trail
+        || (!explicit && state._readerHistoryPending)) return list;
     const location = viewer._location;
     const page = (location?.pageNumber || viewer.currentPageNumber) - 1;
     if (!Number.isInteger(page) || page < 0) return null;
@@ -288,22 +289,27 @@ Object.assign(ZoteroVim, {
     return list;
   },
 
+  /** Resolve a position only while its original tab and PDF pane are live. */
+  _readerJumpTarget(win, point) {
+    const other = this._readerState.get(point.id);
+    if (!other || other._disposed || other.reader._window !== win
+        || other.reader.tabID !== point.tab || other.reader._isUninitialized) return null;
+    const view = this._readerSplitView(other.reader, point.primary);
+    if (!this._liveReaderView(view) || typeof view.navigate !== 'function'
+        || !view._iframeWindow.PDFViewerApplication?.pdfViewer) return null;
+    return { point, other, view };
+  },
+
   /** Skip closed, moved or replaced tabs and never redirect another window. */
   async _moveReaderJump(reader, state, list, forward, count) {
     if (list.moving) return;
     const win = reader._window;
-    const tabs = win.Zotero_Tabs;
     const step = forward ? 1 : -1;
     let target;
     for (let i = list.index + step; i >= 0 && i < list.entries.length; i += step) {
-      const point = list.entries[i];
-      const other = this._readerState.get(point.id);
-      if (!other || other._disposed || other.reader._window !== win
-          || other.reader.tabID !== point.tab || other.reader._isUninitialized) continue;
-      const view = this._readerSplitView(other.reader, point.primary);
-      if (!this._liveReaderView(view) || typeof view.navigate !== 'function'
-          || !view._iframeWindow.PDFViewerApplication?.pdfViewer) continue;
-      target = { point, other, view, i };
+      const candidate = this._readerJumpTarget(win, list.entries[i]);
+      if (!candidate) continue;
+      target = { ...candidate, i };
       if (--count <= 0) break;
     }
     if (!target) {
@@ -312,6 +318,13 @@ Object.assign(ZoteroVim, {
         : (forward ? 'No later reading position' : 'No earlier reading position'));
       return;
     }
+    return this._visitReaderJump(win, state, list, target);
+  },
+
+  /** A direct selection, like Ctrl+o/i, must preserve the forward branch. */
+  async _visitReaderJump(win, state, list, target) {
+    if (list.moving || this._readerJumpLists.get(win) !== list) return;
+    const tabs = win.Zotero_Tabs;
     const { point, other, view, i } = target;
     list.moving = true;
     try {
@@ -323,7 +336,8 @@ Object.assign(ZoteroVim, {
         : { pageIndex: point.page };
       const clone = value => Components.utils.cloneInto(value, other.reader._iframeWindow);
       await view.navigate(clone(location), clone({ skipHistory: true }));
-      if (other._disposed || tabs.selectedID !== point.tab || other.reader._window !== win) return;
+      if (tabs.selectedID !== point.tab || this._readerJumpLists.get(win) !== list
+          || this._readerJumpTarget(win, point)?.view !== view) return;
       list.index = i;
       list.stamp = view._history?._lastSaveTime;
       other.activePdfWin = view._iframeWindow;
@@ -866,6 +880,7 @@ Object.assign(ZoteroVim, {
   _updateReaderOutlinePickerSelection(popup) {
     if (popup.referenceHelp) popup.status.textContent = popup.referenceHelp;
     popup.rows.forEach((row, index) => {
+      if (popup.trail) row.setAttribute('aria-selected', String(index === popup.selected));
       row.style.backgroundColor = index === popup.selected ? 'var(--zv-theme-control, #313244)' : 'transparent';
       row.style.borderLeftColor = index === popup.selected ? 'var(--zv-theme-accent, #89b4fa)' : 'transparent';
     });
@@ -881,7 +896,9 @@ Object.assign(ZoteroVim, {
     event.stopImmediatePropagation();
     if (event.isComposing || popup.composing || event.keyCode === 229) return;
     const key = this._keyString(event);
-    if (key === 'escape') {
+    if (popup.trail) {
+      this._readerJumpPickerKey(popup, event, key);
+    } else if (key === 'escape') {
       event.preventDefault();
       this._closeReaderOutlinePicker(state);
     } else if (popup.grid) {
@@ -963,6 +980,7 @@ Object.assign(ZoteroVim, {
     state._outlinePicker = null;
     popup.cancelScan?.();
     if (popup.grid) this._disposeReaderPageGrid(popup);
+    if (popup.trail) this._cancelReaderPreview(popup);
     popup.overlay.remove();
     const tree = popup.outlineOverlay;
     if (tree && tree === state._outlineExplorerOverlay && tree.isConnected) {
@@ -3726,8 +3744,8 @@ Object.assign(ZoteroVim, {
     if (this._isReadingModeDocument?.(doc)) {
       return this._reflowApplyReaderVisualSelection(state, pdfWin, anchor, focus, options);
     }
-    const result = this._readerVisualRuns(doc, anchor, focus,
-      options.keys || this._readingOrderKeys(doc, state));
+    const keys = options.keys || this._readingOrderKeys(doc, state);
+    const result = this._readerVisualRuns(doc, anchor, focus, keys);
     if (!result) return false;
     const ordered = { ...result, pdfWin, doc, anchor, focus,
       wordAnchor: options.wordAnchor || null };
@@ -3735,6 +3753,8 @@ Object.assign(ZoteroVim, {
     if (previous && previous.pdfWin !== pdfWin) this._clearOrderedReaderVisual(state);
     if (!this._paintOrderedReaderVisual(pdfWin, ordered)) return false;
     state._orderedVisual = ordered;
+    // Capture while the page is still mounted. Scrolling can discard the layer before Esc.
+    this._rememberReaderVisual?.(state, pdfWin, keys);
     state.visualCursor = { textNode: anchor.node, offset: anchor.offset };
     state.selectionParams = null;
     if (options.updatePreferredX !== false) {
@@ -5511,6 +5531,7 @@ Object.assign(ZoteroVim, {
    * PDF-coordinate rects ourselves via _createAnnotationFromSelection.
    */
   _annotateSelection(state, reader, pdfWin, type, color, opts = null) {
+    this._rememberReaderVisual?.(state, pdfWin);
     // Brief flash confirms the action fired (disappears when ✓/✗ arrives).
     const colorName = Object.entries(this.COLORS).find(([, v]) => v === color)?.[0] || color;
     this._showStatus(state, '▶ ' + (opts?.focusComment ? 'note' : colorName), 800);

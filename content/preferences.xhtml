@@ -35,7 +35,7 @@
     /* ── Keybinding table mode-row colours ─── */
     #zv-bindings-table tbody tr[data-mode="normal"] { background-color: var(--zv-theme-accent-tint, #e8f0fe); }
     #zv-bindings-table tbody tr[data-mode="visual"] { background-color: var(--zv-theme-success-tint, #e8f5e9); }
-    #zv-bindings-table tbody tr[data-mode="cursor"] { background-color: var(--zv-theme-hint-tint, #fff3e0); }
+    #zv-bindings-table tbody tr[data-mode="cursor"], #zv-bindings-table tbody tr[data-mode="pin"] { background-color: var(--zv-theme-hint-tint, #fff3e0); }
     #zv-bindings-table tbody tr[data-mode="insert"] { background-color: var(--zv-theme-hint-tint, #fff8e1); }
     #zv-bindings-table tbody tr[data-mode="main"]   { background-color: var(--zv-theme-control, #f0e8ff); }
     .zv-binding-error, #zv-bindings-status { color: var(--zv-theme-danger, #b3261e); }
@@ -59,7 +59,7 @@
         background-color: var(--zv-theme-success-tint, #1a3020) !important;
         color: var(--zv-theme-text, #b8e8c0);
       }
-      #zv-bindings-table tbody tr[data-mode="cursor"] {
+      #zv-bindings-table tbody tr[data-mode="cursor"], #zv-bindings-table tbody tr[data-mode="pin"] {
         background-color: var(--zv-theme-hint-tint, #332b00) !important;
         color: var(--zv-theme-text, #e8d890);
       }

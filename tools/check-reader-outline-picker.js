@@ -25,7 +25,8 @@ const context = vm.createContext({
   setTimeout: () => 1, clearTimeout() {},
 });
 for (const file of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimMain.js',
-  'zoteroVimFlash.js', 'zoteroVimLinks.js', 'zoteroVimPageGrid.js']) {
+  'zoteroVimFlash.js', 'zoteroVimLinks.js', 'zoteroVimPageGrid.js',
+  'zoteroVimNavigation.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../content', file), 'utf8'), context);
 }
 const z = context.ZoteroVim;
@@ -1217,7 +1218,7 @@ async function main() {
     const create = pane.doc.createElementNS;
     pane.doc.createElementNS = (ns, tag) => {
       const node = create(ns, tag);
-      if (tag === 'canvas') node.getContext = () => ({ canvas: node });
+      if (tag === 'canvas') node.getContext = () => ({ canvas: node, drawImage() {} });
       return node;
     };
     pdfDocument.getPage = async page => ({
@@ -1226,6 +1227,234 @@ async function main() {
       render: options => render(page, options),
     });
   }
+
+  await check('Space j previews native history, filters, and commits only the chosen offset', async () => {
+    const f = fixture();
+    const { primary: pane, state } = f;
+    const renders = [];
+    gridPane(pane, 20, page => {
+      renders.push(page);
+      return { promise: Promise.resolve() };
+    });
+    const at = page => ({ dest: [page - 1, { name: 'XYZ' }, 0, 660, null] });
+    pane.view._history = { _backStack: [at(1), at(3)], _forwardStack: [at(18), at(9)] };
+    pane.app.pdfViewer.currentPageNumber = 6;
+    pane.view.navigateBack = () => pane.calls.push('back');
+    pane.view.navigateForward = () => pane.calls.push('forward');
+    key(f, ' '); key(f, 'j');
+    await settle();
+    const popup = state._outlinePicker;
+    assert.equal(popup.rows.length, 5);
+    assert.equal(popup.selected, 2);
+    assert.deepEqual(renders, [6]);
+    assert(z._readerConsumesKey(state, 'j', pane.win));
+    key(f, 'j');
+    await settle();
+    assert.deepEqual(renders, [6, 3]);
+    key(f, 'g'); key(f, 'g');
+    await settle();
+    assert.equal(renders.at(-1), 18);
+    key(f, 'G');
+    assert.equal(popup.selected, 4);
+    key(f, 'Escape');
+    assert.equal(state._outlinePicker, null);
+    assert.deepEqual(pane.calls, []);
+    key(f, ' '); key(f, 'j'); key(f, '/');
+    const search = state._outlinePicker;
+    assert.equal(pane.doc.activeElement, search.input);
+    assert(!key(f, 'j').prevented);
+    input(search, 'p.18');
+    assert.equal(search.filtered.length, 1);
+    key(f, 'Escape');
+    assert.equal(pane.doc.activeElement, search.panel);
+    key(f, 'Enter');
+    assert.deepEqual(pane.calls, ['forward', 'forward']);
+    assert.equal(state._outlinePicker, null);
+    assert.equal(pane.history, 0);
+  });
+
+  await check('jump previews keep other tabs inactive and direct jumps preserve forward history', async () => {
+    const a = fixture(), b = fixture();
+    const tabs = { selectedID: 'A', _tabs: [{ id: 'A', title: 'One' }, { id: 'B', title: 'Two' }],
+      select(id) { this.selectedID = id; } };
+    const win = { Zotero_Tabs: tabs };
+    const renders = [];
+    z.getPref = (name, fallback) => name === 'reader.jumplist' ? true : fallback;
+    for (const [id, f] of [['A', a], ['B', b]]) {
+      Object.assign(f.reader, { tabID: id, _instanceID: id, _window: win });
+      z._readerState.set(id, f.state);
+      const pane = f.primary;
+      gridPane(pane, 20, page => {
+        renders.push([id, page]);
+        return { promise: Promise.resolve() };
+      });
+      pane.view.navigate = ({ pageIndex }, options) => {
+        assert(options.skipHistory);
+        pane.calls.push(pageIndex);
+        pane.app.pdfViewer.currentPageNumber = pageIndex + 1;
+      };
+      tabs.select(id);
+      z._trackReaderJump(f.reader, f.state, pane.win);
+    }
+    b.primary.app.pdfViewer.currentPageNumber = 8;
+    const trail = z._trackReaderJump(b.reader, b.state, b.primary.win, true);
+    key(b, ' '); key(b, 'j'); key(b, '/');
+    input(b.state._outlinePicker, 'one');
+    await settle();
+    assert.deepEqual(renders.at(-1), ['A', 1]);
+    assert(b.state._outlinePicker.canvas);
+    assert.equal(tabs.selectedID, 'B');
+    assert.deepEqual(a.primary.calls, []);
+    key(b, 'Enter');
+    await settle();
+    assert.equal(tabs.selectedID, 'A');
+    assert.deepEqual(a.primary.calls, [0]);
+    assert.equal(trail.index, 0);
+    assert.equal(trail.entries.length, 3);
+    key(a, ' '); key(a, 'j'); key(a, 'g'); key(a, 'g');
+    z._readerState.delete('B');
+    key(a, 'Enter');
+    assert.equal(tabs.selectedID, 'A');
+    assert.equal(a.state._outlinePicker, null);
+    assert.deepEqual(b.primary.calls, []);
+    z._readerState.delete('A');
+    z.getPref = (_name, fallback) => fallback;
+  });
+
+  await check('pin focus, zoom, scroll, tab recall, single and confirmed bulk removal', async () => {
+    const f = fixture();
+    const pane = prepareLinkPane(f.primary);
+    const render = [];
+    gridPane(pane, 20, (page, opts) => {
+      render.push([page, opts]);
+      return { promise: Promise.resolve() };
+    });
+    const type = sequence => { for (const c of sequence) key(f, c); };
+    type(' zglp');
+    await settle();
+    const pin = f.state._readerPin;
+    assert.equal(pin.index, 1);
+    assert(pin.panel.isConnected);
+    assert.equal(pin.canvas.height, 1600);
+    assert.equal(f.state._outlinePicker, null);
+    assert.deepEqual(pane.calls, []);
+    type(' i+');
+    assert.equal(pin.zoom, 1.5);
+    assert(pin.focused);
+    assert(z._readerConsumesKey(f.state, 'j', pane.win));
+    key(f, '+', { repeat: true });
+    assert.equal(pin.zoom, 2);
+    type('ggjj');
+    assert.equal(pin.scroll.scrollTop, 84);
+    key(f, 'Escape');
+    assert(!pin.focused);
+    type(' it');
+    assert.equal(pin.panel.style.display, 'none');
+    type(' it');
+    assert.equal(pin.panel.style.display, 'flex');
+    const old = pin.canvas;
+    type(' ip');
+    await settle();
+    assert.equal(old.width, 0);
+    assert.equal(pin.group.items.length, 2);
+    assert.equal(pin.index, 0);
+    type(' ifgt');
+    assert.equal(pin.index, 1);
+    assert.equal(pin.zoom, 2);
+    assert.equal(pin.scroll.scrollTop, 84);
+    key(f, 'Tab', { shiftKey: true });
+    assert.equal(pin.index, 0);
+    type('1');
+    assert.equal(pin.index, 1);
+    key(f, 'x', { repeat: true });
+    assert.equal(pin.group.items.length, 2);
+    type('x');
+    assert.equal(pin.group.items.length, 1);
+    type('X');
+    key(f, 'X', { repeat: true });
+    assert.equal(pin.group.items.length, 1);
+    type('X');
+    assert(!pin.panel.isConnected);
+    assert.equal(f.state._readerPin, null);
+    const page = await pane.app.pdfDocument.getPage(1);
+    page.getViewport = ({ scale }) => ({ width: 800 * scale, height: 600 * scale,
+      convertToViewportRectangle: rect => [rect[3], rect[2], rect[1], rect[0]] });
+    pane.app.pdfDocument.getPage = async () => page;
+    await z._pinReaderTarget(f.state, pane.win, 0, [10, 20, 110, 220]);
+    assert.equal(f.state._readerPin.canvas.width, 1000);
+    assert.equal(f.state._readerPin.canvas.height, 500);
+    assert.deepEqual(render.at(-1)[1].transform, [1, 0, 0, 1, -100, -50]);
+    pane.app.pdfDocument = {};
+    z._syncReaderPin(f.state);
+    assert.equal(f.state._readerPin, null);
+    assert.equal(pane.history, 0);
+  });
+
+  await check('completed pins survive source cleanup and stay in their own window', async () => {
+    const a = fixture(), b = fixture(), c = fixture();
+    const win = { Zotero_Tabs: { selectedID: 'a' }, document: a.primary.doc };
+    for (const [id, f] of Object.entries({ a, b, c })) {
+      f.reader._window = f === c ? {} : win;
+      f.reader.tabID = id;
+      gridPane(prepareLinkPane(f.primary), 20, () => ({ promise: Promise.resolve() }));
+      const create = f.primary.doc.createElementNS;
+      f.primary.doc.createElementNS = (ns, tag) => {
+        const node = create(ns, tag);
+        if (tag === 'canvas') node.getContext = () => ({
+          drawImage() {}, getImageData: () => ({ data: [123] }),
+          createImageData: () => ({ data: { set(data) { node.pixels = data; } } }),
+          putImageData() {},
+        });
+        return node;
+      };
+    }
+    await z._pinReaderTarget(a.state, a.primary.win, 4);
+    const group = a.state._readerPin.group;
+    assert.equal(z._readerPins(c.state), undefined);
+    a.state._disposed = true;
+    z._clearReaderPin(a.state);
+    win.Zotero_Tabs.selectedID = 'b';
+    z._syncReaderPin(b.state);
+    const pin = b.state._readerPin;
+    assert.equal(pin.index, 4);
+    assert.deepEqual(pin.canvas.pixels, [123]);
+    for (let i = 0; i < 12; i++) await z._pinReaderTarget(b.state, b.primary.win, i);
+    assert.equal(group.items.length, 12);
+    assert.equal(group.items[0].index, 4);
+    assert.equal(pin.index, 10);
+    const inactive = group.items[0];
+    pin.tabs.children.at(-12).children[1].emit('click');
+    assert.equal(group.items.length, 11);
+    assert.equal(inactive.canvas, null);
+    assert.equal(pin.index, 10);
+    const type = sequence => { for (const k of sequence) key(b, k); };
+    type(' ib');
+    assert.equal(pin.index, 9);
+    type(' in');
+    assert.equal(pin.index, 10);
+    type(' iC');
+    assert.equal(group.items.length, 11);
+    type(' iC');
+    assert.equal(z._readerPins(b.state), undefined);
+    assert.equal(b.state._readerPin, null);
+  });
+
+  await check('dismissed pins cancel pending PDF renders and reject late completion', async () => {
+    const f = fixture();
+    const pane = prepareLinkPane(f.primary);
+    let cancelled = false;
+    const job = deferred();
+    gridPane(pane, 20, () => ({ promise: job.promise, cancel() { cancelled = true; } }));
+    const pending = z._pinReaderTarget(f.state, pane.win, 0);
+    await settle();
+    const pin = f.state._readerPin;
+    z._clearReaderPin(f.state);
+    assert(cancelled);
+    job.resolve();
+    await pending;
+    assert.equal(pin.canvas, null);
+    assert(!pin.panel.isConnected);
+  });
 
   await check('page grid previews nine pages, caches, preserves zoom and records only the final jump', async () => {
     const f = fixture();

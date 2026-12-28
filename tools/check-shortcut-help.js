@@ -32,7 +32,7 @@ function fixture() {
     clearTimeout(id) { timers.delete(id); },
   });
   for (const name of ['keymapLabels.js', 'zoteroVim.js', 'zoteroVimReader.js',
-    'zoteroVimFlash.js', 'zoteroVimMain.js', 'zoteroVimSearch.js', 'zoteroVimHelp.js']) {
+    'zoteroVimFlash.js', 'zoteroVimNavigation.js', 'zoteroVimMain.js', 'zoteroVimSearch.js', 'zoteroVimHelp.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../content', name), 'utf8'), context);
   }
   const z = context.ZoteroVim;
@@ -314,6 +314,15 @@ check('Flash C/V repeat in the initiating split and keep a Visual selection visi
     const prior = [sel.anchorOffset, sel.focusOffset];
     f.pdfKey(key, secondary);
     const cancelled = state._readerFlash;
+    assert(!state._flashQueries.has(f.pdf.document));
+    const last = state._flashQueries.get(doc);
+    assert(last);
+    assert(f.pdfKey('ArrowUp', secondary).defaultPrevented);
+    assert.equal(cancelled.input.value, last);
+    assert.equal(cancelled.badges.length, 1);
+    cancelled.input.value = 'cancelled';
+    assert(!f.pdfKey('ArrowUp', secondary).defaultPrevented);
+    assert.equal(state._flashQueries.get(doc), last);
     if (mode === 'visual') assert(cancelled.preview.isConnected);
     if (nativeHighlight) assert.equal(highlights.size, 1);
     f.pdfKey('Escape', secondary);
@@ -325,6 +334,12 @@ check('Flash C/V repeat in the initiating split and keep a Visual selection visi
     assert.deepEqual([sel.anchorOffset, sel.focusOffset], prior);
 
     z._setMode(state, 'normal');
+    if (mode === 'visual') {
+      f.pdfKey('g', secondary); f.pdfKey('v', secondary);
+      assert.equal(state.mode, 'visual');
+      assert.deepEqual([sel.anchorOffset, sel.focusOffset], prior);
+      z._setMode(state, 'normal');
+    }
     f.pdfKey(key, secondary);
     f.reader._internalReader._secondaryView = { _iframeWindow: secondary };
     assert(f.pdfKey('Enter', secondary).defaultPrevented);
@@ -537,6 +552,7 @@ check('Space / also works from a focused outline and a reader using its iframe w
   assert.equal(f.state.smoothHold.active, false);
   assert.equal(headingSearches, 0);
   f.helpKey('Escape'); f.pdfKey('/'); assert.equal(headingSearches, 1);
+  f.values.set('bindings', JSON.stringify({ 'normal: j': null }));
   f.pdfKey(' '); f.pdfKey('j');
   assert.equal(treeMoves, 1); assert.equal(f.state.keyBuffer, '');
   assert.equal(f.state._spacekeys, null);

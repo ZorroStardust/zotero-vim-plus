@@ -5,7 +5,8 @@
 // Only the screen transform and the native reader callbacks cross coordinate systems.
 (() => {
   const { min, max, ceil, floor, abs } = Math;
-  const TYPES = { placeNote: 'note', placeArea: 'image', placeText: 'text', composeText: 'text' };
+  const TYPES = { placeNote: 'note', placeArea: 'image', pinReaderRegion: 'image',
+    placeText: 'text', composeText: 'text' };
   const GRID = 'qweasdzxc';
   const clamp = (n, lo, hi) => max(lo, min(n, hi));
   const box = (x, y, w, h) => ({ x, y, w, h });
@@ -451,7 +452,8 @@
           + 'text-align:center;font:bold 10px/12px monospace;').textContent = 'ASD'[index];
       }
     }
-    const name = { image: zh ? '区域' : 'Area', note: zh ? '笔记' : 'Note',
+    const name = p.pin ? (zh ? '固定区域' : 'Pin region')
+      : { image: zh ? '区域' : 'Area', note: zh ? '笔记' : 'Note',
       text: (zh ? '文字 ' : 'Text ') + p.size + ' pt' }[p.type];
     const header = name + (p.type === 'note' ? '' : '   ' + Math.round(r.w)
       + ' × ' + Math.round(r.h) + ' pt');
@@ -467,6 +469,7 @@
       : overlap ? (zh ? '可能遮挡内容' : 'May cover content')
       : !p.sampled ? (zh ? '未检查图片' : 'Graphics unchecked') : '';
     const hint = p.first ? (zh ? 'Enter 定第一角' : 'Enter first corner')
+      : p.pin ? (zh ? 'Enter 固定' : 'Enter pin')
       : p.type !== 'image' && !p.text ? (zh ? 'Enter 输入' : 'Enter write')
       : (zh ? 'Enter 保存' : 'Enter save');
     const tips = ['hjkl', zh ? 'g 网格' : 'g grid'];
@@ -626,6 +629,12 @@
       z._showStatus(state, p.zh ? '目标已改变，未保存' : 'Target changed. Draft cancelled');
       return;
     }
+    if (p.pin) {
+      z._closePlacement(state);
+      if (state.mode === 'visual') z._setMode(state, 'normal');
+      z._pinReaderTarget(state, pdfWin, p.index, toPDF(p, r));
+      return;
+    }
     // A sync, undo or edit in another pane can invalidate the original free space.
     if (p.type !== 'image' && p.annotations !==
         (reader._internalReader._state?.annotations || view._annotations)) {
@@ -684,7 +693,7 @@
           && (!p.state.activePdfWin || p.state.activePdfWin === p.pdfWin)
           && this._readerSplitForWindow(p.reader, p.pdfWin)?.view === p.view
           && !p.win?.closed && p.win?.Zotero_Tabs?.selectedID === p.tabID
-          && !p.view._readOnly && !p.reader._internalReader._state?.readOnly;
+          && (p.pin || (!p.view._readOnly && !p.reader._internalReader._state?.readOnly));
       } catch (_) { return false; }
     },
 
@@ -733,10 +742,13 @@
       if (!view || !viewer || !app.pdfDocument || this._isReadingModeDocument?.(pdfWin.document)) {
         return warn('Switch to the original PDF', '请切换到原始 PDF 视图');
       }
-      if (view._readOnly || ir._state?.readOnly) return warn('Read-only PDF', '当前 PDF 只读');
+      const pin = action === 'pinReaderRegion';
+      if (!pin && (view._readOnly || ir._state?.readOnly)) {
+        return warn('Read-only PDF', '当前 PDF 只读');
+      }
       try {
         const win = reader._window || reader._iframe?.ownerDocument?.defaultView;
-        const p = { reader, state, view, pdfWin, viewer, pdfDoc: app.pdfDocument, win,
+        const p = { reader, state, view, pdfWin, viewer, pin, pdfDoc: app.pdfDocument, win,
           tabID: win?.Zotero_Tabs?.selectedID, doc: pdfWin.document, zh, type: TYPES[action],
           sites: [], heights: new Map(), count: '', text: '' };
         let ann;
@@ -751,7 +763,7 @@
           p.snapshot = snapshot(ann);
           p.type = ann.type;
           p.originalText = p.text = ann.comment || '';
-        } else if (typeof view._onAddAnnotation !== 'function') {
+        } else if (!pin && typeof view._onAddAnnotation !== 'function') {
           return warn('Native PDF annotations unavailable', '原生 PDF 批注不可用');
         }
         if (state.mode === 'visual') {

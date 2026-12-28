@@ -47,8 +47,8 @@ Object.assign(ZoteroVim, {
     const status = make('div');
     status.style.cssText = 'font-size:11px;color:var(--zv-theme-muted,#a6adc8);';
     status.textContent = zh
-      ? 'hjkl 移动 · Ctrl+d/u 翻九页 · gg/G 首末页 · Enter 跳转 · Esc 取消'
-      : 'hjkl move · Ctrl+d/u ±9 · gg/G first/last · Enter jump · Esc cancel';
+      ? 'hjkl 移动 · Ctrl+d/u 翻九页 · gg/G 首末页 · p 固定 · Enter 跳转 · Esc 取消'
+      : 'hjkl move · Ctrl+d/u ±9 · gg/G first/last · p pin · Enter jump · Esc cancel';
     for (const node of [heading, grid, status]) panel.appendChild(node);
     overlay.appendChild(panel);
     const selected = Math.min(pdfDoc.numPages - 1, Math.max(0, (viewer.currentPageNumber || 1) - 1));
@@ -77,6 +77,11 @@ Object.assign(ZoteroVim, {
       return;
     }
     if (!key) return;
+    if (key === 'p') {
+      this._closeReaderOutlinePicker(popup.state);
+      this._pinReaderTarget(popup.state, popup.pdfWin, popup.selected);
+      return;
+    }
     if (key === 'enter' || key === 'return') {
       this._jumpReaderPageGrid(popup);
       return;

@@ -97,6 +97,37 @@ check('default table validates; resetting saves no redundant overrides', () => {
   assert.equal(saved(), '');
 });
 
+check('new reader bindings respect custom prefixes, longer sequences and tombstones', () => {
+  const custom = { 'normal: i': 'openSearch', 'visual: i': 'copySelection',
+    'normal: jx': 'openSearch', 'normal:gv': null };
+  values.set(prefix + 'bindings', JSON.stringify(custom));
+  const current = z.getBindings();
+  assert.deepEqual(plain(context._zvLoadBindings()), plain(current));
+  for (const key of ['normal: j', 'normal:gv', 'normal: ip', 'visual: ir',
+    'normal: if', 'normal: in', 'normal: ib', 'normal: iC']) {
+    assert(!(key in current));
+  }
+  assert.equal(current['normal: i'], 'openSearch');
+  assert.equal(current['normal: jx'], 'openSearch');
+  values.delete(prefix + 'bindings');
+});
+
+check('Pin bindings round-trip in the shared settings form independently of Normal', () => {
+  find('pin', 'j').querySelector('input').value = 'a';
+  find('normal', '<space>if').querySelector('input').value = 'Qz';
+  assert.equal(context._zvSaveBindings(), true);
+  const actual = z.getBindings();
+  assert.equal(actual['pin:a'], 'scrollDown');
+  assert.equal(actual['pin:j'], undefined);
+  assert.equal(actual['normal:j'], 'scrollDown');
+  assert.equal(actual['normal:Qz'], 'focusReaderPin');
+  assert.equal(actual['normal: if'], undefined);
+  assert.equal(actual['pin:shift+tab'], 'prevReaderPin');
+  assert.deepEqual(plain(context._zvLoadBindings()), plain(actual));
+  values.delete(prefix + 'bindings');
+  context._zvRenderTable(context._zvLoadBindings());
+});
+
 function navigation(method, slash) {
   for (const name of ['hints', 'flash']) ids['zv-nav-' + name].checked = name === method;
   ids['zv-nav-' + method].listeners.change();

@@ -245,6 +245,9 @@ Object.assign(ZoteroVim, {
     input.type = 'text';
     input.placeholder = zh ? '输入可见的词句' : 'Type visible text';
     input.setAttribute('aria-label', input.placeholder);
+    if (state._flashQueries?.has(doc)) {
+      input.placeholder += zh ? ' · ↑ 上次搜索' : ' · ↑ last search';
+    }
     input.style.cssText = 'width:100%;box-sizing:border-box;background:var(--zv-theme-control, #313244);'
       + 'color:var(--zv-theme-text, #cdd6f4);border:1px solid var(--zv-theme-border, #585b70);border-radius:4px;padding:5px;';
     const status = doc.createElement('div');
@@ -408,6 +411,13 @@ Object.assign(ZoteroVim, {
     event.stopImmediatePropagation();
     if (ui.composing || event.isComposing || event.keyCode === 229) return;
     const key = event.key;
+    if (key === 'ArrowUp' && !ui.input.value && !event.ctrlKey && !event.metaKey
+        && !event.altKey && state._flashQueries?.has(ui.doc)) {
+      event.preventDefault();
+      ui.input.value = state._flashQueries.get(ui.doc);
+      this._renderReaderFlash(state, ui);
+      return;
+    }
     if (key === 'Escape') {
       event.preventDefault();
       this._closeReaderFlash(state);
@@ -453,6 +463,10 @@ Object.assign(ZoteroVim, {
     }
     try {
       const target = badge.target;
+      const query = ui.input.value;
+      const remember = () => {
+        if (query) (state._flashQueries ||= new WeakMap()).set(ui.doc, query);
+      };
       if (ui.readingMode) {
         let anchor = target.start;
         let focus = target.start;
@@ -474,15 +488,16 @@ Object.assign(ZoteroVim, {
         state.cursorPreferredX = null;
         if (mode === 'visual') {
           this._setMode(state, 'visual');
-          this._reflowApplyReaderVisualSelection(state, pdfWin, anchor, focus,
-            { updatePreferredX: false });
+          if (!this._reflowApplyReaderVisualSelection(state, pdfWin, anchor, focus,
+            { updatePreferredX: false })) return;
         } else {
           this._setMode(state, 'cursor');
-          this._reflowSetCaret(pdfWin, anchor);
+          if (!this._reflowSetCaret(pdfWin, anchor)) return;
           state.visualCursor = { textNode: anchor.node, offset: anchor.offset };
           state.selectionParams = null;
           this._updateVisualCursor(state, pdfWin);
         }
+        remember();
         return;
       }
       const keys = this._readingOrderKeys(ui.doc, state);
@@ -499,8 +514,8 @@ Object.assign(ZoteroVim, {
       state.cursorPreferredX = null;
       if (mode === 'visual') {
         this._setMode(state, 'visual');
-        this._applyReaderVisualSelection(state, pdfWin, anchor, focus,
-          { keys, wordAnchor: wordAnchor || target, updatePreferredX: false });
+        if (!this._applyReaderVisualSelection(state, pdfWin, anchor, focus,
+          { keys, wordAnchor: wordAnchor || target, updatePreferredX: false })) return;
       } else {
         this._setMode(state, 'cursor');
         pdfWin.getSelection().setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
@@ -508,6 +523,7 @@ Object.assign(ZoteroVim, {
         state.selectionParams = null;
         this._updateVisualCursor(state, pdfWin);
       }
+      remember();
     } catch (e) {
       Zotero.debug('[ZoteroVim] Flash select: ' + e);
     }

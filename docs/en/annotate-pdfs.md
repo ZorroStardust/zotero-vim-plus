@@ -105,6 +105,17 @@ Normal or Cursor mode.
 
 Type `giw` to select the word at the active end of a PDF selection.
 
+Press `↑` in an empty Flash field to recall the last accepted query in this
+pane. Cancelling a new query leaves the previous one intact.
+
+## Restore the previous selection
+
+Select text with Flash or Visual mode and copy it with `y`. In Normal mode,
+press `gv` to restore the range and its direction, then `zy` to highlight it
+or `Space i r` to pin the region. Each pane remembers its own selection until
+closed. If the original text cannot be verified, return to the page and wait
+for the text layer to load before retrying.
+
 ## Copy or translate a passage
 
 In PDF Visual mode, press `y` to copy selected text, `yy` to copy the whole

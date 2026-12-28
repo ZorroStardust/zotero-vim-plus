@@ -13,7 +13,7 @@ the README / CHANGELOG once implemented, and mark them done below.
 | 4 | `V` toggle reader sidebar | `_readerSetSidebarOpen` / `_readerIsSidebarOpen` already exist (used by the outline explorer) |
 | 5 | ~~Page number / progress in the mode indicator~~ | **Done (unreleased)** — compact `12/34 · 35%` display with Off / transient / always-visible settings; transient is the unobtrusive default |
 | 6 | ~~Fuzzy picker: open the selected item's PDF~~ | **Done (commit e5ffea4+)** — `Ctrl+o` in the items picker selects the item and opens its PDF (`_pickerSelectItem` + `_mainOpenPDF`); bare `o` always types into the search box, and `Ctrl+o` in the tab picker does nothing ('o' stays a hint letter) |
-| 7 | Reader `gv` re-select the last Visual selection | Note editor **done (unreleased)**; reader still needs `state.lastVisualRange` |
+| 7 | Reader `gv` re-select the last Visual selection | **Done (unreleased)** in the reader, with per-pane validation after text-layer redraws |
 | 8 | ~~Reader `*` / `#` search the word under the caret~~ | **Done (unreleased)** — uses the Cursor caret, or the text nearest viewport centre in Normal mode; `#` starts in the reverse direction |
 | 9 | Import / export keybindings as JSON + search box in the Preferences panel | Preferences UX only, no runtime risk |
 | 10 | Auto-enter Insert mode when an annotation comment field gains focus | Removes the manual `i` step when clicking into a comment |

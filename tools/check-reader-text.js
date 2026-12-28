@@ -12,7 +12,8 @@ const context = vm.createContext({
   setTimeout: () => 1,
   clearTimeout() {},
 });
-for (const name of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimFlash.js']) {
+for (const name of ['zoteroVim.js', 'zoteroVimReader.js', 'zoteroVimFlash.js',
+  'zoteroVimNavigation.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'content', name), 'utf8'), context);
 }
 const z = context.ZoteroVim;
@@ -459,6 +460,37 @@ function pdfTextFixture() {
       return { mode: 'visual', pdfWin, activePdfWin: pdfWin };
     } };
 }
+
+check('gv restores a reverse multi-column range after re-render and rejects stale text', () => {
+  const f = pdfTextFixture();
+  const nodes = f.addPage(0, 0, f.double);
+  const state = f.start(nodes[5], 4);
+  const anchor = { node: nodes[5], offset: 4 };
+  const focus = { node: nodes[1], offset: 0 };
+  const wordAnchor = { start: { node: nodes[5], offset: 0 }, end: anchor };
+  assert(z._applyReaderVisualSelection(state, f.pdfWin, anchor, focus, { wordAnchor }));
+  const text = z._readerSelectedText(state, f.pdfWin);
+  z._setMode(state, 'normal');
+  const other = pdfTextFixture();
+  z._restoreReaderVisual(state, other.pdfWin);
+  assert.equal(state.mode, 'normal');
+  const span = nodes[1].parentElement;
+  span.firstChild = { ...nodes[1] };
+  nodes[1].isConnected = false;
+  f.layers[0].redraw();
+  z._restoreReaderVisual(state, f.pdfWin);
+  assert.equal(state.mode, 'visual');
+  assert.equal(state._orderedVisual.focus.node, span.firstChild);
+  assert.equal(state._orderedVisual.anchor.offset, 4);
+  assert.equal(state._orderedVisual.wordAnchor.end.node, nodes[5]);
+  assert.equal(z._readerSelectedText(state, f.pdfWin), text);
+  z._setMode(state, 'normal');
+  nodes[3].data = 'Changed!';
+  f.layers[0].redraw();
+  z._restoreReaderVisual(state, f.pdfWin);
+  assert.equal(state.mode, 'normal');
+  assert.equal(f.selection.rangeCount, 0);
+});
 
 check('PDF reading order stays page-local and separates full-width blocks from column flow', () => {
   const f = pdfTextFixture();

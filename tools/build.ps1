@@ -23,6 +23,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
             'content/zoteroVimFlash.js', 'content/zoteroVimMain.js',
             'content/zoteroVimLinks.js',
             'content/zoteroVimPageGrid.js',
+            'content/zoteroVimNavigation.js',
             'content/zoteroVimPlacement.js',
             'content/zoteroVimSearch.js', 'content/zoteroVimLibrary.js',
             'content/zoteroVimFocus.js',

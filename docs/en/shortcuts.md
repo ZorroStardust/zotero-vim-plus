@@ -24,6 +24,14 @@ guide_key: shortcuts
 | PDF in Normal mode | `j` / `k`, `h` / `l` | Scroll, or jump to the previous / next page |
 | PDF in Normal mode | `+` or `=`, `-` | Zoom in or out in the focused pane |
 | PDF in Normal mode | `Space z p`, `Space z w`, `Space z 0` | Fit page, fit width, reset zoom |
+| PDF in Normal mode | `gv` / `Space j` | Restore the previous Visual selection / preview jump history |
+| PDF in Normal mode | `Space i p` / `Space i r` | Pin a page / frame a region |
+| PDF in Normal mode | `Space i t` / `Space i c` | Toggle the pin / remove it |
+| PDF in Normal mode | `Space i f`, `Space i +` / `Space i -` | Focus the panel or zoom into Pin mode |
+| Pin mode | `hjkl`, `+` / `-`, `Tab`, `Esc` | Pan, zoom, switch tabs, return to the PDF |
+| Pin mode | `Enter`, `x`, `XX` | Jump to source, remove current pin, clear all |
+| PDF in Visual mode | `Space i r` | Frame the selection for a pin |
+| Flash | `↑` | Recall the last accepted query in an empty field |
 | PDF in Normal mode | `Space z g` | Browse page thumbnails in a 3×3 grid |
 | PDF in Normal mode | `[r`, `]r` | Previous or next citation of the selected work |
 | PDF in Normal mode | `Space f r` | Search cited references and jump to the nearest citation |

@@ -196,6 +196,13 @@ Object.assign(ZoteroVim, {
     ['popups', 'pageGrid', 'h j k l / ← ↓ ↑ →', 'Move between page thumbnails', '在缩略图间移动'],
     ['popups', 'pageGrid', 'Ctrl+d/u / gg / G', 'Next or previous nine pages / first / last',
       '下翻或上翻九页／首页／末页'],
+    ['popups', 'flash', '↑', 'Recall the last accepted query in an empty field',
+      '输入框为空时调回上次成功的搜索词'],
+    ['popups', 'jumpHistory', 'j/k · Ctrl+d/u · gg/G', 'Browse positions without jumping',
+      '预览位置，保持原文不动'],
+    ['popups', 'jumpHistory', '/ · Enter · Esc', 'Filter · jump · leave search or close',
+      '筛选 · 跳转 · 退出搜索或关闭'],
+    ['popups', 'pageGrid', 'p', 'Pin the selected page without jumping', '固定所选页面，不跳转'],
     ['popups', 'pageGrid', 'Enter / Esc', 'Jump to selected page / cancel', '跳到所选页／取消'],
     ['popups', 'outline', '/ / Ctrl+h / Ctrl+l', 'Search headings / focus outline / return to PDF',
       '搜索目录标题／聚焦目录／返回 PDF'],
@@ -266,6 +273,7 @@ Object.assign(ZoteroVim, {
 
   _shortcutScope(scope, zh) {
     const names = {
+      pin: ['Reader · Pin', '阅读器 · 固定浮窗'],
       normal: ['Reader · Normal', '阅读器 · 普通'],
       visual: ['Reader · Visual', '阅读器 · 可视'],
       cursor: ['Reader · Cursor', '阅读器 · 光标'],
@@ -281,6 +289,8 @@ Object.assign(ZoteroVim, {
       picker: ['Item/tab picker', '条目／标签页选择器'],
       headings: ['PDF pickers', 'PDF 选择器'],
       references: ['Cited references', '引用文献'],
+      flash: ['Flash search', 'Flash 搜索'],
+      jumpHistory: ['Jump history', '跳转历史'],
       pageGrid: ['Page thumbnails', '页面缩略图'],
       outline: ['Outline explorer', '目录浏览'], marks: ['Marks explorer', '标记浏览'],
       notesLayout: ['Notes layout', '笔记布局'], translation: ['Translation', '翻译'],
@@ -326,7 +336,7 @@ Object.assign(ZoteroVim, {
     for (const [binding, action] of Object.entries(bindings)) {
       const colon = binding.indexOf(':');
       const mode = binding.slice(0, colon), key = binding.slice(colon + 1);
-      if (!['normal', 'cursor', 'visual', 'insert', 'main'].includes(mode)) continue;
+      if (!['normal', 'cursor', 'visual', 'insert', 'pin', 'main'].includes(mode)) continue;
       const find = ['cursorFindForward', 'cursorFindBackward',
         'cursorTillForward', 'cursorTillBackward'].includes(action);
       const display = this._shortcutKeyDisplay(key) + (find ? ' + {char}' : '');
@@ -358,13 +368,19 @@ Object.assign(ZoteroVim, {
       if (typeof ui.readerView?.navigateToNextPage === 'function') {
         actions.push('prevPage', 'nextPage');
       }
+      if (this.isModeEnabled('visual') && owner._lastVisual?.has(sourceWin.document)) {
+        actions.push('restoreReaderVisual');
+      }
       const viewer = sourceWin.PDFViewerApplication?.pdfViewer;
       if (viewer?.pagesCount) {
         if (this.isModeEnabled('cursor')) actions.push('flashCursor');
         if (this.isModeEnabled('visual')) actions.push('flashVisual');
         actions.push('followReaderLink', 'toggleReaderBodyText', 'readerOutlinePick', 'readerCaptionPick',
           'readerReferencePick', 'zoomIn', 'zoomOut', 'zoomFitPage', 'zoomFitWidth', 'zoomReset',
-          'prevCitation', 'nextCitation', 'readerPageGrid',
+          'prevCitation', 'nextCitation', 'readerPageGrid', 'readerJumpPicker',
+          'pinReaderPage', 'pinReaderRegion', 'toggleReaderPin', 'clearReaderPin',
+          'focusReaderPin', 'nextReaderPin', 'prevReaderPin', 'clearAllReaderPins',
+          'zoomReaderPinIn', 'zoomReaderPinOut',
           'toggleReaderSidebarOutline', 'toggleMarksExplorer',
           'prevHeading', 'nextHeading', 'prevFigure', 'nextFigure', 'prevTable', 'nextTable');
         if (owner.reader._iframeWindow?.document?.querySelector('button#appearance')) {

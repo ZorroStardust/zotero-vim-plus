@@ -34,6 +34,19 @@ followed by `a`. Press `Space m` to see your marks. To keep them after restart, 
 **Persist marks** in the plugin settings. Saved marks normally go in the
 parent item’s Extra field, with device-local storage as a fallback.
 
+## Preview jump history
+
+Press `Space j` in the original PDF view. By default you see the focused pane’s
+native history, newest first. Enable cross-tab history to include other open
+PDFs in this window. A dot marks your current position.
+
+- Use `j` / `k` or the arrow keys to preview entries, `Ctrl+d` / `Ctrl+u` to
+  move half a list, or `gg` / `G` for the first or last entry.
+- Press `/` to filter by title or page, such as `p.12`. Press `Esc` to leave
+  the search field and keep the filter.
+- Press `Enter` or click a row to jump. You can still go forward with `Ctrl+i`.
+  Press `Esc` to dismiss the list without moving the PDF or changing tabs.
+
 ## Zoom the focused PDF pane
 
 Press `+` or `=` to zoom in and `-` to zoom out. Use `Space z p` to fit a
@@ -48,6 +61,48 @@ grid. The dot marks the page you started on. Move the selection with
 `h j k l` or the arrow keys, use `Ctrl+d` / `Ctrl+u` to move nine pages, and
 `gg` / `G` for the first or last page. Press `Enter` or click a thumbnail to
 jump in this pane. Press `Esc` to close without moving. The zoom stays unchanged.
+
+## Pin a page or region
+
+In the original PDF view, pin a page or frame a chart. Each pin opens a new
+tab in a floating panel shared by the PDFs in this Zotero window. Keep up to
+12 pins per window, including snapshots from read-only files. Completed
+snapshots survive closing the source PDF and expire when the window closes.
+Pinning leaves annotations untouched.
+
+| Keys | Action |
+| --- | --- |
+| `Space i p` | Pin this page. In the thumbnail grid, press `p` to pin the selected page without jumping |
+| `Space i r` | Frame a region on one page, optionally starting from a Visual or Flash selection |
+| `Space i +` / `Space i -` | Zoom and enter Pin mode |
+| `Space i f` / `Space i t` | Focus the panel / toggle visibility |
+| `Space i n` / `Space i b` | Next / previous pin |
+| `Space i c` / `Space i C` | Remove the active pin / repeat within three seconds to clear all |
+
+Move with `hjkl`, fine-tune with the arrows, or use `g` for the grid.
+Press `Enter` for the first corner, move to the opposite corner and confirm
+with `Enter`. With text selected, the initial frame is already in place.
+Use `o` to swap corners and `HJKL` to resize. `Esc` cancels and keeps the old
+pin. Drag the title bar to move the pin.
+
+### Control the pin panel
+
+Press `Space i f` or click the panel. A green outline indicates Pin mode.
+Hold `+` to zoom, then use `hjkl` to pan. Press `Esc` or click the PDF to
+resume reading. Each tab remembers its zoom and scroll position. Edit the
+`pin` bindings in either the native preferences or floating settings.
+
+| Keys in Pin mode | Action |
+| --- | --- |
+| `+` or `=`, `-` | Zoom around the centre. Ctrl or Cmd with the mouse wheel zooms around the pointer |
+| `z0`, `zw`, `zp` | Reset, fit width, fit content |
+| `Ctrl+d/u`, `Ctrl+f/b` | Scroll half a screen or a full screen |
+| `gg`, `G`, `0`, `$` | Top, bottom, left edge, right edge |
+| `gt` / `gT`, `Tab` / `Shift+Tab`, `1`–`9` | Cycle tabs or select by number. Clicking a tab also selects it |
+| `x`, `X` | Remove the active pin or press `X` twice within three seconds to clear all. Click × on any tab to remove it |
+| `H/L`, `K/J` | Adjust width or height. You can also drag the lower right corner |
+| `f`, `m` | Maximize or restore, move to the next corner |
+| `Enter`, `q` | Jump to the source or hide the panel |
 
 ## Find where a paper is cited
 

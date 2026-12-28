@@ -64,6 +64,60 @@ const ZV_DEFAULT_BINDINGS = {
   "normal: zw":     "zoomFitWidth",
   "normal: z0":     "zoomReset",
   "normal: zg":     "readerPageGrid",
+  "normal:gv":      "restoreReaderVisual",
+  "normal: j":      "readerJumpPicker",
+  "normal: ip":     "pinReaderPage",
+  "normal: ir":     "pinReaderRegion",
+  "normal: it":     "toggleReaderPin",
+  "normal: ic":     "clearReaderPin",
+  "normal: i+":     "zoomReaderPinIn",
+  "normal: i-":     "zoomReaderPinOut",
+  "normal: if":     "focusReaderPin",
+  "normal: in":     "nextReaderPin",
+  "normal: ib":     "prevReaderPin",
+  "normal: iC":     "clearAllReaderPins",
+  "pin:h":          "scrollLeft",
+  "pin:j":          "scrollDown",
+  "pin:k":          "scrollUp",
+  "pin:l":          "scrollRight",
+  "pin:ctrl+d":     "halfPageDown",
+  "pin:ctrl+u":     "halfPageUp",
+  "pin:ctrl+f":     "fullPageDown",
+  "pin:ctrl+b":     "fullPageUp",
+  "pin:gg":         "pinTop",
+  "pin:G":          "pinBottom",
+  "pin:0":          "pinLeftEdge",
+  "pin:$":          "pinRightEdge",
+  "pin:+":          "zoomReaderPinIn",
+  "pin:=":          "zoomReaderPinIn",
+  "pin:-":          "zoomReaderPinOut",
+  "pin:z0":         "zoomReset",
+  "pin:zw":         "zoomFitWidth",
+  "pin:zp":         "zoomFitPage",
+  "pin:H":          "pinNarrow",
+  "pin:L":          "pinWiden",
+  "pin:K":          "pinShorten",
+  "pin:J":          "pinGrow",
+  "pin:f":          "pinMaximize",
+  "pin:m":          "pinCorner",
+  "pin:gt":         "nextReaderPin",
+  "pin:gT":         "prevReaderPin",
+  "pin:tab":        "nextReaderPin",
+  "pin:shift+tab":  "prevReaderPin",
+  "pin:x":          "clearReaderPin",
+  "pin:X":          "clearAllReaderPins",
+  "pin:enter":      "pinSource",
+  "pin:q":          "toggleReaderPin",
+  "pin:escape":     "exitMode",
+  "pin:1":          "pinSlot1",
+  "pin:2":          "pinSlot2",
+  "pin:3":          "pinSlot3",
+  "pin:4":          "pinSlot4",
+  "pin:5":          "pinSlot5",
+  "pin:6":          "pinSlot6",
+  "pin:7":          "pinSlot7",
+  "pin:8":          "pinSlot8",
+  "pin:9":          "pinSlot9",
   "normal:ctrl+o":  "navigateBack",
   "normal:ctrl+i":  "navigateForward",
   "normal:/":       "openSearch",
@@ -155,6 +209,7 @@ const ZV_DEFAULT_BINDINGS = {
   "normal: o":   "mainOpenPDF",
   "normal: q":   "mainClosePDF",
   "normal: m":   "toggleMarksExplorer",
+  "visual: ir":     "pinReaderRegion",
   "visual:j":       "extendDown",
   "visual:k":       "extendUp",
   "visual:h":       "extendLeft",
@@ -285,6 +340,8 @@ const ZV_DEFAULT_BINDINGS = {
 
 const ZV_ACTION_LABELS = ZV_KEYMAP_LABELS.en;
 
+const ZV_PIN_ACTIONS = new Set(Object.entries(ZV_DEFAULT_BINDINGS)
+  .filter(([key]) => key.startsWith("pin:")).map(([, action]) => action));
 const ZV_ALL_ACTIONS = Object.keys(ZV_ACTION_LABELS).sort();
 
 const ZV_SCROLL_DEFAULTS = {
@@ -1013,6 +1070,13 @@ function _zvLoadBindings(saved = _zvOverrides()) {
     delete bindings["normal: rn"];
   }
   if (typeof saved["main: r"] === "string" && saved["main: r"]) delete bindings["main: rn"];
+  // Do not turn an existing custom key into a prefix, or shadow a longer chord.
+  for (const added of ["normal:gv", "normal: j", "normal: ip", "normal: ir", "normal: it",
+    "normal: if", "normal: in", "normal: ib", "normal: iC",
+    "normal: ic", "normal: i+", "normal: i-", "visual: ir"]) {
+    if (Object.keys(saved).some(key => typeof saved[key] === "string" && saved[key]
+        && (added.startsWith(key) || key.startsWith(added)))) delete bindings[added];
+  }
   for (const [key, action] of Object.entries(saved)) {
     if (action === null) delete bindings[key];
     else if (typeof action === "string" && action) bindings[key] = action;
@@ -1082,7 +1146,7 @@ function _zvChangeNavigation(key, value, status) {
 }
 
 function _zvBindingsToRows(bindings) {
-  const modeOrder = { normal: 0, visual: 1, cursor: 2, insert: 3, main: 4 };
+  const modeOrder = { normal: 0, visual: 1, cursor: 2, insert: 3, pin: 4, main: 5 };
   return Object.entries(bindings)
     .map(([full, action]) => {
       const colon = full.indexOf(":");
@@ -1117,14 +1181,16 @@ function _zvMakeRow(mode, key, action, isNew) {
     const modeSel = document.createElement("select");
     modeSel.setAttribute("aria-label", ZV_I18N_STR("zv.bindings.mode", lang));
     modeSel.style.cssText = "padding:2px 4px;font-family:monospace;";
-    for (const m of ["normal", "visual", "cursor", "insert", "main"]) {
+    for (const m of ["normal", "visual", "cursor", "insert", "pin", "main"]) {
       const o = document.createElement("option");
       o.value = m; o.textContent = m;
       if (m === mode) o.selected = true;
       modeSel.appendChild(o);
     }
     modeSel.addEventListener("change", () => {
-      tr.dataset.mode = modeSel.value;   // CSS re-colours via [data-mode]
+      tr.dataset.mode = modeSel.value;
+      fillActions(modeSel.value, actSel.value);
+      if (actSel.hidden) actSel.dispatchEvent(new window.Event("change", { bubbles: true }));   // CSS re-colours via [data-mode]
       _zvReadTable();
     });
     tdMode.appendChild(modeSel);
@@ -1157,12 +1223,19 @@ function _zvMakeRow(mode, key, action, isNew) {
   actSel.setAttribute("aria-label", ZV_I18N_STR("zv.bindings.action", lang));
   actSel.style.cssText = "width:100%;padding:2px 4px;";
   actSel.addEventListener("change", _zvReadTable);
-  for (const a of ZV_ALL_ACTIONS) {
-    const o = document.createElement("option");
-    o.value = a; o.textContent = ZV_I18N_ACTION(a, lang) || a;
-    if (a === action) o.selected = true;
-    actSel.appendChild(o);
+  function fillActions(scope, selected) {
+    actSel.textContent = "";
+    for (const a of ZV_ALL_ACTIONS) {
+      const pinOnly = a.startsWith("pin") && ZV_PIN_ACTIONS.has(a);
+      if (scope === "pin" ? !ZV_PIN_ACTIONS.has(a) : pinOnly) continue;
+      const o = document.createElement("option");
+      o.value = a;
+      o.textContent = ZV_I18N_ACTION(a, lang) || a;
+      if (a === selected) o.selected = true;
+      actSel.appendChild(o);
+    }
   }
+  fillActions(mode, action);
   tdAct.appendChild(actSel);
   tr.appendChild(tdAct);
 
@@ -1228,6 +1301,7 @@ function _zvAddRow() {
 /** Validate the notation actually emitted by _keyString, without changing case. */
 function _zvBindingKeyError(mode, key) {
   if (!key) return "zv.bindings.error.empty";
+  if (mode === "pin" && key === "shift+tab") return "";
   const withoutLeader = key.startsWith(" ") ? key.slice(1) : key;
   const modifierSpace = /^(?:ctrl\+)?(?:alt\+)? $/.test(key);
   if (/[<>]/.test(key) || (/\s/.test(withoutLeader) && !modifierSpace)) {
@@ -1272,7 +1346,7 @@ function _zvReadTable() {
     const key = keyInput ? _zvKeyFromDisplay(keyInput.value) : "";
     const action = actSel  ? actSel.value : "";
     const row = { tr, keyInput, error: _zvBindingKeyError(mode, key) };
-    if (!["normal", "visual", "cursor", "insert", "main"].includes(mode)
+    if (!["normal", "visual", "cursor", "insert", "pin", "main"].includes(mode)
         || !ZV_ALL_ACTIONS.includes(action)) row.error = "zv.bindings.error.key";
     const full = mode + ":" + key;
     if (seen.has(full)) {

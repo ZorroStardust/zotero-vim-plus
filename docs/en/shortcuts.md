@@ -26,6 +26,8 @@ guide_key: shortcuts
 | PDF in Normal mode | `Space z p`, `Space z w`, `Space z 0` | Fit page, fit width, reset zoom |
 | PDF in Normal mode | `gv` / `Space j` | Restore the previous Visual selection / preview jump history |
 | PDF in Normal mode | `Space i p` / `Space i r` | Pin a page / frame a region |
+| PDF in Normal mode | `Space i l`, `Space i R` | Open the pin picker, rename the current pin |
+| Pin mode | `/`, `r` | Search pins, rename the current pin |
 | PDF in Normal mode | `Space i t` / `Space i c` | Toggle the pin / remove it |
 | PDF in Normal mode | `Space i f`, `Space i +` / `Space i -` | Focus the panel or zoom into Pin mode |
 | Pin mode | `hjkl`, `+` / `-`, `Tab`, `Esc` | Pan, zoom, switch tabs, return to the PDF |

@@ -99,12 +99,12 @@ check('default table validates; resetting saves no redundant overrides', () => {
 
 check('new reader bindings respect custom prefixes, longer sequences and tombstones', () => {
   const custom = { 'normal: i': 'openSearch', 'visual: i': 'copySelection',
-    'normal: jx': 'openSearch', 'normal:gv': null };
+    'normal: jx': 'openSearch', 'pin:rr': 'pinCorner', 'pin:/s': 'pinTop', 'normal:gv': null };
   values.set(prefix + 'bindings', JSON.stringify(custom));
   const current = z.getBindings();
   assert.deepEqual(plain(context._zvLoadBindings()), plain(current));
   for (const key of ['normal: j', 'normal:gv', 'normal: ip', 'visual: ir',
-    'normal: if', 'normal: in', 'normal: ib', 'normal: iC']) {
+    'pin:r', 'pin:/', 'normal: il', 'normal: iR', 'normal: if', 'normal: in', 'normal: ib', 'normal: iC']) {
     assert(!(key in current));
   }
   assert.equal(current['normal: i'], 'openSearch');
@@ -113,10 +113,15 @@ check('new reader bindings respect custom prefixes, longer sequences and tombsto
 });
 
 check('Pin bindings round-trip in the shared settings form independently of Normal', () => {
+  find('pin', 'r').querySelector('input').value = 'R';
+  find('normal', '<space>il').querySelector('input').value = 'Ql';
   find('pin', 'j').querySelector('input').value = 'a';
   find('normal', '<space>if').querySelector('input').value = 'Qz';
   assert.equal(context._zvSaveBindings(), true);
   const actual = z.getBindings();
+  assert.equal(actual['normal:Ql'], 'readerPinPicker');
+  assert.equal(actual['pin:R'], 'renameReaderPin');
+  assert.equal(actual['pin:r'], undefined);
   assert.equal(actual['pin:a'], 'scrollDown');
   assert.equal(actual['pin:j'], undefined);
   assert.equal(actual['normal:j'], 'scrollDown');

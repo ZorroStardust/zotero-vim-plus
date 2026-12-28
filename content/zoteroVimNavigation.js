@@ -290,8 +290,8 @@ Object.assign(ZoteroVim, {
   _displayPin(pin) {
     const { group, tabs, zh } = pin;
     const item = group.active;
+    this._savePinPosition(pin);
     if (pin.item !== item || !pin.canvas) {
-      this._savePinPosition(pin);
       this._cancelReaderPreview(pin.hd);
       this._cancelReaderPreview(pin);
       pin.item = item;
@@ -318,7 +318,7 @@ Object.assign(ZoteroVim, {
       const name = add('button', tab, 'font:inherit;padding:4px;max-width:145px;overflow:hidden;'
         + 'white-space:nowrap;text-overflow:ellipsis;background:none;color:inherit;border:0;cursor:pointer;');
       name.type = 'button';
-      name.textContent = (i + 1) + ' · p.' + (entry.index + 1) + ' ' + entry.title;
+      name.textContent = (i + 1) + ' · p.' + (entry.index + 1) + ' ' + (entry.name || entry.title);
       name.title = entry.title + ' · p.' + (entry.index + 1);
       name.setAttribute('aria-pressed', String(active));
       name.addEventListener('click', () => this._selectPin(pin, entry));
@@ -364,7 +364,7 @@ Object.assign(ZoteroVim, {
     const { group, item, label, focused } = pin;
     label.textContent = (focused ? '● PIN ' : 'Pin ') + (group.items.indexOf(item) + 1)
       + '/' + group.items.length + ' · p.' + (item.index + 1) + ' · '
-      + Math.round(item.zoom * 100) + '% · ' + item.title;
+      + Math.round(item.zoom * 100) + '% · ' + (item.name || item.title);
     label.title = item.title + (pin.zh ? ' · 拖动以移动' : ' · Drag to move');
   },
 
@@ -522,6 +522,9 @@ Object.assign(ZoteroVim, {
     if (!group?.active) {
       this._showStatus(state, this._isZhLocale() ? '请先固定页面或区域' : 'Pin a page or region first');
       return;
+    }
+    if (action === 'readerPinPicker' || action === 'renameReaderPin') {
+      return this._openReaderJumpPicker(state, state.reader, pdfWin, group, action === 'renameReaderPin');
     }
     const pin = this._mountPin(state, pdfWin, group);
     if (!pin) {
@@ -772,7 +775,7 @@ Object.assign(ZoteroVim, {
     return rows;
   },
 
-  _openReaderJumpPicker(state, reader, pdfWin) {
+  _openReaderJumpPicker(state, reader, pdfWin, pins = null, rename = false) {
     if (state._outlinePicker || state.mode !== 'normal') return;
     const doc = pdfWin.document;
     const pdfDoc = pdfWin.PDFViewerApplication?.pdfDocument;
@@ -782,19 +785,19 @@ Object.assign(ZoteroVim, {
       this._showStatus(state, zh ? '请先打开原始 PDF 视图' : 'Open the original PDF view first');
       return;
     }
-    if (state._readerHistoryPending) {
+    if (!pins && state._readerHistoryPending) {
       this._showStatus(state, zh ? '正在记录跳转，请稍后重试' : 'Finishing the previous jump');
       return;
     }
     const win = reader._window || reader._iframe?.ownerDocument?.defaultView;
-    const trail = this._trackReaderJump(reader, state, pdfWin);
+    const trail = pins ? null : this._trackReaderJump(reader, state, pdfWin);
     if (trail?.moving) return;
-    const tabs = win?.Zotero_Tabs ? this._buildTabPickerItems(win) : [];
+    const tabs = !pins && win?.Zotero_Tabs ? this._buildTabPickerItems(win) : [];
     const titles = new Map(tabs.map(tab => [tab.id, tab.title]));
-    const entries = trail ? trail.entries.map((point, i) => ({ point, i, current: i === trail.index }))
+    const entries = pins ? [] : trail ? trail.entries.map((point, i) => ({ point, i, current: i === trail.index }))
       .filter(row => this._readerJumpTarget(win, row.point)).reverse()
       : this._nativeReaderJumpRows(view);
-    if (!entries.length) {
+    if (!pins && !entries.length) {
       this._showStatus(state, zh ? '没有可用的历史记录' : 'No reading history available');
       return;
     }
@@ -811,7 +814,7 @@ Object.assign(ZoteroVim, {
     const overlay = add('div', doc.body, 'position:fixed;inset:0;z-index:100000;display:grid;'
       + 'place-items:center;background:#0007;color:var(--zv-theme-text,#e3e8fa);'
       + 'font:13px/1.45 sans-serif;');
-    overlay.id = 'zv-jump-history';
+    overlay.id = pins ? 'zv-pin-picker' : 'zv-jump-history';
     const panel = add('div', overlay, 'display:flex;flex-direction:column;gap:10px;outline:none;'
       + 'width:min(92vw,830px);height:min(84vh,610px);box-sizing:border-box;padding:14px;'
       + 'background:var(--zv-theme-surface,#222738);box-shadow:0 14px 45px #0006;border-radius:10px;');
@@ -821,11 +824,13 @@ Object.assign(ZoteroVim, {
     const title = add('strong', panel, 'font-size:14px;');
     title.textContent = (zh ? '跳转历史' : 'Jump history') + '  ·  '
       + (trail ? (zh ? '当前窗口' : 'This window') : (zh ? '当前窗格' : 'This pane'));
+    if (pins) title.textContent = zh ? '固定页面和区域' : 'Pinned pages and regions';
     panel.setAttribute('aria-label', title.textContent);
     const input = add('input', panel, 'font:inherit;color:inherit;padding:7px 10px;'
       + 'border:1px solid var(--zv-theme-border,#58627a);border-radius:5px;'
       + 'background:var(--zv-theme-control,#30364b);');
     input.placeholder = zh ? '/ 搜索标题或页码' : '/ Search by title or page';
+    if (pins) input.placeholder = zh ? '/ 搜索名称、论文标题或页码' : '/ Search by name, paper or page';
     input.setAttribute('aria-label', input.placeholder);
     const body = add('div', panel, 'display:grid;flex:1;min-height:0;gap:10px;'
       + 'grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:100%;');
@@ -836,7 +841,13 @@ Object.assign(ZoteroVim, {
     const status = add('div', panel, 'color:var(--zv-theme-muted,#abb2ca);font-size:12px;');
     status.textContent = zh ? 'j/k 移动 · Ctrl+d/u 翻页 · gg/G 首末条 · / 搜索 · Enter 跳转 · Esc 返回'
       : 'j/k move · Ctrl+d/u page · gg/G first/last · / search · Enter jump · Esc back';
+    if (pins) status.textContent = zh
+      ? '/ 搜索 · j/k 移动 · Enter 选择 · r 重命名 · x 移除 · XX 清空全部'
+      : '/ search · j/k move · Enter select · r rename · x remove · XX clear all';
+    const resumePin = pins && state._readerPin?.focused ? state._readerPin : null;
+    if (resumePin) this._focusPin(resumePin, false);
     const popup = state._outlinePicker = { state, reader, pdfWin, pdfDoc, doc, win, view,
+      pins, resumePin, renameOnly: rename, help: status.textContent, placeholder: input.placeholder,
       tabID: win?.Zotero_Tabs?.selectedID, zh, overlay, panel, input, add, status, preview, list,
       trail: true, history: trail, entries, filtered: entries, searching: false };
     overlay.addEventListener('mousedown', event => {
@@ -850,14 +861,85 @@ Object.assign(ZoteroVim, {
     input.addEventListener('focus', () => { popup.searching = true; });
     input.addEventListener('compositionstart', () => { popup.composing = true; });
     input.addEventListener('compositionend', () => { popup.composing = false; });
-    input.addEventListener('input', () => this._filterReaderJumps(popup));
+    input.addEventListener('input', () => {
+      popup.confirm = 0;
+      if (!popup.editing) this._filterReaderJumps(popup);
+    });
     panel.focus();
     this._filterReaderJumps(popup);
+    if (rename) this._editPinName(popup, pins.active);
+    else if (resumePin) {
+      popup.searching = true;
+      input.focus();
+    }
   },
 
-  _filterReaderJumps(popup) {
+  /** Edit the selected snapshot by identity, leaving its original title searchable. */
+  _editPinName(popup, item) {
+    if (!item || !popup.pins.items.includes(item)) return;
+    const { input, zh } = popup;
+    popup.editing = item;
+    popup.query = input.value;
+    input.value = item.name || '';
+    input.maxLength = 80;
+    input.placeholder = zh ? '输入名称，留空恢复原标题' : 'Name (leave empty to restore title)';
+    input.setAttribute('aria-label', input.placeholder);
+    popup.status.textContent = zh ? '重命名 · Enter 保存 · Esc 取消 · 留空恢复原标题'
+      : 'Rename · Enter save · Esc cancel · Leave empty to restore title';
+    input.focus();
+    input.select?.();
+  },
+
+  _finishPinName(popup, save) {
+    const { editing, pins, input } = popup;
+    if (save && pins.items.includes(editing)) {
+      editing.name = input.value.trim().slice(0, 80);
+      if (pins.panel) this._displayPin(pins.panel);
+    }
+    if (popup.renameOnly) return this._closeReaderOutlinePicker(popup.state);
+    popup.editing = null;
+    input.removeAttribute?.('maxlength');
+    input.value = popup.query;
+    input.placeholder = popup.placeholder;
+    input.setAttribute('aria-label', input.placeholder);
+    popup.status.textContent = popup.help;
+    popup.searching = false;
+    popup.panel.focus();
+    this._filterReaderJumps(popup, editing);
+  },
+
+  _pinPickerAction(popup, key) {
+    const { pins, selected, filtered, zh } = popup;
+    const item = filtered[selected]?.item;
+    if (key === 'r') return this._editPinName(popup, item);
+    if (key === 'X') {
+      if (!(Date.now() < popup.confirm)) {
+        popup.confirm = Date.now() + 3000;
+        popup.status.textContent = zh ? '3 秒内再按 X 清空全部（含未匹配项）'
+          : 'Press X again within 3s to remove all pins, including hidden results';
+        return;
+      }
+      this._closeReaderOutlinePicker(popup.state);
+      this._detachReaderPin(pins.panel);
+      for (const entry of [...pins.items]) this._removePin(pins, entry);
+      return;
+    }
+    if (!item) return;
+    this._removePin(pins, item);
+    if (!pins.items.length) return this._closeReaderOutlinePicker(popup.state);
+    this._filterReaderJumps(popup, (filtered[selected + 1] || filtered[selected - 1])?.item);
+  },
+
+  _filterReaderJumps(popup, preferred = null) {
     if (!this._readerPageGridCurrent(popup)) return;
-    const { list, input, entries, add, zh } = popup;
+    const { list, input, pins, add, zh } = popup;
+    if (pins) popup.entries = pins.items.map((item, i) => {
+      const page = 'p.' + (item.index + 1);
+      return { item, page, point: { page: item.index }, current: item === pins.active,
+        title: (i + 1) + ' · ' + (item.name ? item.name + ' — ' : '') + item.title,
+        search: [item.name, item.title, page].join(' ').toLowerCase() };
+    });
+    const entries = popup.entries;
     const terms = input.value.toLowerCase().trim().split(/\s+/);
     popup.filtered = entries.filter(row => terms.every(term => row.search.includes(term)));
     list.textContent = '';
@@ -876,7 +958,8 @@ Object.assign(ZoteroVim, {
       el.addEventListener('click', () => this._activateReaderJump(popup, i));
       return el;
     });
-    this._selectReaderJump(popup, Math.max(0, popup.filtered.findIndex(row => row.current)));
+    const index = popup.filtered.findIndex(row => preferred ? row.item === preferred : row.current);
+    this._selectReaderJump(popup, Math.max(0, index));
   },
 
   /** Only the selected row may finish rendering. Never select a background tab to preview it. */
@@ -891,6 +974,14 @@ Object.assign(ZoteroVim, {
         : (zh ? '目标已关闭' : 'Target closed');
     };
     if (!row) return unavailable();
+    if (row.item) {
+      if (!row.item.canvas) return unavailable();
+      try {
+        this._paintPin(popup, row.item.canvas);
+        popup.canvas.style.objectFit = 'contain';
+      } catch (_) { unavailable(); }
+      return;
+    }
     const resolve = () => history ? this._readerJumpTarget(popup.win, row.point)?.view : popup.view;
     const view = resolve();
     if (!view) return unavailable();
@@ -912,6 +1003,22 @@ Object.assign(ZoteroVim, {
     if (!this._readerPageGridCurrent(popup)) {
       event.preventDefault();
       return this._closeReaderOutlinePicker(popup.state, false);
+    }
+    if (popup.editing) {
+      if (['enter', 'return', 'escape', 'tab'].includes(key)) {
+        event.preventDefault();
+        if (!event.repeat && key !== 'tab') this._finishPinName(popup, key !== 'escape');
+      }
+      return;
+    }
+    if (popup.pins && key && key !== 'X') {
+      popup.confirm = 0;
+      popup.status.textContent = popup.help;
+    }
+    if (popup.pins && !popup.searching && ['r', 'x', 'X'].includes(key)) {
+      event.preventDefault();
+      if (!event.repeat) this._pinPickerAction(popup, key);
+      return;
     }
     const first = !popup.searching && key === 'g' && popup.gPending;
     popup.gPending = !popup.searching && key === 'g' && !first;
@@ -943,6 +1050,15 @@ Object.assign(ZoteroVim, {
     if (!this._readerPageGridCurrent(popup)) return this._closeReaderOutlinePicker(state, false);
     const row = popup.filtered[index];
     if (!row) return;
+    if (popup.pins) {
+      if (popup.editing || !popup.pins.items.includes(row.item)) return;
+      this._closeReaderOutlinePicker(state);
+      popup.pins.hidden = false;
+      popup.pins.active = row.item;
+      const pin = this._mountPin(state, pdfWin, popup.pins, true);
+      if (pin) this._focusPin(pin, true);
+      return;
+    }
     if (row.current) return this._closeReaderOutlinePicker(state);
     const stale = () => {
       this._closeReaderOutlinePicker(state);

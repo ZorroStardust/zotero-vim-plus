@@ -72,6 +72,10 @@ const ZV_DEFAULT_BINDINGS = {
   "normal: ic":     "clearReaderPin",
   "normal: i+":     "zoomReaderPinIn",
   "normal: i-":     "zoomReaderPinOut",
+  "normal: il":     "readerPinPicker",
+  "normal: iR":     "renameReaderPin",
+  "pin:/":          "readerPinPicker",
+  "pin:r":          "renameReaderPin",
   "normal: if":     "focusReaderPin",
   "normal: in":     "nextReaderPin",
   "normal: ib":     "prevReaderPin",
@@ -1072,8 +1076,8 @@ function _zvLoadBindings(saved = _zvOverrides()) {
   if (typeof saved["main: r"] === "string" && saved["main: r"]) delete bindings["main: rn"];
   // Do not turn an existing custom key into a prefix, or shadow a longer chord.
   for (const added of ["normal:gv", "normal: j", "normal: ip", "normal: ir", "normal: it",
-    "normal: if", "normal: in", "normal: ib", "normal: iC",
-    "normal: ic", "normal: i+", "normal: i-", "visual: ir"]) {
+    "normal: il", "normal: iR", "normal: if", "normal: in", "normal: ib", "normal: iC",
+    "normal: ic", "normal: i+", "normal: i-", "visual: ir", "pin:/", "pin:r"]) {
     if (Object.keys(saved).some(key => typeof saved[key] === "string" && saved[key]
         && (added.startsWith(key) || key.startsWith(added)))) delete bindings[added];
   }

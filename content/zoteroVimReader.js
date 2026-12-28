@@ -982,6 +982,10 @@ Object.assign(ZoteroVim, {
     if (popup.grid) this._disposeReaderPageGrid(popup);
     if (popup.trail) this._cancelReaderPreview(popup);
     popup.overlay.remove();
+    if (restoreFocus && popup.resumePin && popup.resumePin === state._readerPin) {
+      this._focusPin(popup.resumePin, true);
+      return;
+    }
     const tree = popup.outlineOverlay;
     if (tree && tree === state._outlineExplorerOverlay && tree.isConnected) {
       tree.style.visibility = '';

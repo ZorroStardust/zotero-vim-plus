@@ -85,6 +85,16 @@ with `Enter`. With text selected, the initial frame is already in place.
 Use `o` to swap corners and `HJKL` to resize. `Esc` cancels and keeps the old
 pin. Drag the title bar to move the pin.
 
+### Find and rename pins
+
+Press `Space i l` and then `/` to search, or press `/` directly in Pin mode.
+Combine a custom name, paper title and page number, for example `baseline p.8`.
+Cached previews remain available after closing the source PDF.
+
+- Use the arrows to preview snapshots without navigating. Press `Enter` or click a result to select it.
+- Press `Esc` to leave the search field while keeping the filter. Use `j/k` to move, `r` to rename and `x` to remove the selected pin. Press `X` twice within three seconds to clear **all** pins in the window, including filtered-out entries.
+- Rename the current pin directly with `Space i R` in Normal mode or `r` in Pin mode. Press `Enter` to save, `Esc` to cancel or save an empty name to restore the original title. Names expire with their snapshots. The library title stays unchanged.
+
 ### Control the pin panel
 
 Press `Space i f` or click the panel. A green outline indicates Pin mode.

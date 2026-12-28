@@ -72,6 +72,10 @@ var ZoteroVim = {
     'normal: ic':     'clearReaderPin',
     'normal: i+':     'zoomReaderPinIn',
     'normal: i-':     'zoomReaderPinOut',
+    'normal: il':     'readerPinPicker',
+    'normal: iR':     'renameReaderPin',
+    'pin:/':          'readerPinPicker',
+    'pin:r':          'renameReaderPin',
     'normal: if':     'focusReaderPin',
     'normal: in':     'nextReaderPin',
     'normal: ib':     'prevReaderPin',
@@ -523,8 +527,8 @@ var ZoteroVim = {
         }
         // Do not turn an existing custom key into a prefix, or shadow a longer chord.
         for (const added of ['normal:gv', 'normal: j', 'normal: ip', 'normal: ir', 'normal: it',
-          'normal: if', 'normal: in', 'normal: ib', 'normal: iC',
-          'normal: ic', 'normal: i+', 'normal: i-', 'visual: ir']) {
+          'normal: il', 'normal: iR', 'normal: if', 'normal: in', 'normal: ib', 'normal: iC',
+          'normal: ic', 'normal: i+', 'normal: i-', 'visual: ir', 'pin:/', 'pin:r']) {
           if (Object.keys(saved).some(key => typeof saved[key] === 'string' && saved[key]
               && (added.startsWith(key) || key.startsWith(added)))) delete bindings[added];
         }
@@ -3472,7 +3476,7 @@ var ZoteroVim = {
     }
     if (['pinReaderPage', 'toggleReaderPin', 'clearReaderPin', 'zoomReaderPinIn',
       'zoomReaderPinOut', 'focusReaderPin', 'nextReaderPin', 'prevReaderPin',
-      'clearAllReaderPins'].includes(action)) {
+      'clearAllReaderPins', 'readerPinPicker', 'renameReaderPin'].includes(action)) {
       this._readerPinCommand(state, pdfWin, action);
       return true;
     }

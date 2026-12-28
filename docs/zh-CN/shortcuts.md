@@ -24,6 +24,8 @@ guide_key: shortcuts
 | PDF 普通模式 | `Space z p`、`Space z w`、`Space z 0` | 适应整页、适应宽度、重置缩放 |
 | PDF 普通模式 | `gv`、`Space j` | 恢复上次选区，或预览跳转历史 |
 | PDF 普通模式 | `Space i p`、`Space i r` | 固定页面，或框选区域固定 |
+| PDF 普通模式 | `Space i l`、`Space i R` | 打开固定标签选择器、重命名当前固定标签 |
+| 固定浮窗 | `/`、`r` | 搜索固定内容、重命名当前标签 |
 | PDF 普通模式 | `Space i t`、`Space i c` | 显示或隐藏固定浮窗，或清除快照 |
 | PDF 普通模式 | `Space i f`、`Space i +` / `Space i -` | 聚焦固定浮窗，或缩放后直接操作 |
 | 固定浮窗 | `hjkl`、`+` / `-`、`Tab`、`Esc` | 滚动、缩放、切换标签、回到正文 |
